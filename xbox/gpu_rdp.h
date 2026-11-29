@@ -17,10 +17,12 @@ static uint8_t nv_pixels[256 * 256 * 4];
 struct nv_texture {
     uint32_t hash;
     struct tile tile;
-    unsigned use_palette, kind, width, height, used;
+    unsigned use_palette, kind, width, height, used, frame, bytes;
     GLuint id;
 };
-static struct nv_texture nv_cache[24];
+enum { NV_TEXTURE_BUDGET = 3 * 1024 * 1024 };
+static struct nv_texture nv_cache[96];
+static unsigned nv_texture_bytes;
 
 /* RDP edge X fields are signed 28-bit values. Their unused high nibbles
  * carry a side-table index through the HLE command FIFO. The scalar RDP
@@ -138,22 +140,42 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         if (item->id && item->hash == nv_hash && item->use_palette == use_palette && item->kind == kind &&
             !memcmp(&item->tile, tile, sizeof(*tile))) {
             item->used = ++nv_clock;
+            item->frame = nv_frames;
             return item;
         }
         if (item->used < entry->used) entry = item;
     }
     nv_flush();
     nv_state_valid = false;
-    if (entry->id) {
-        glFinish();
+    unsigned width = nv_dimension(tile->sh, tile->sl, tile->mask_s);
+    unsigned height = nv_dimension(tile->th, tile->tl, tile->mask_t);
+    unsigned bytes = (width * height * 4 + 4095) & ~4095u;
+    bool waited = false;
+    while (entry->id || nv_texture_bytes + bytes > NV_TEXTURE_BUDGET) {
+        if (!entry->id) {
+            for (unsigned i = 0; i < sizeof(nv_cache)/sizeof(*nv_cache); ++i) {
+                struct nv_texture *item = &nv_cache[i];
+                if (item->id && (!entry->id || item->used < entry->used)) entry = item;
+            }
+        }
+        /* pbGL already waited for preceding frames when it swapped targets. */
+        if (!waited && entry->frame == nv_frames) {
+            glFinish();
+            waited = true;
+        }
         glDeleteTextures(1, &entry->id);
+        nv_texture_bytes -= entry->bytes;
+        entry->id = entry->used = 0;
     }
     entry->hash = nv_hash;
     entry->tile = *tile;
     entry->use_palette = use_palette;
     entry->kind = kind;
-    entry->width = nv_dimension(tile->sh, tile->sl, tile->mask_s);
-    entry->height = nv_dimension(tile->th, tile->tl, tile->mask_t);
+    entry->width = width;
+    entry->height = height;
+    entry->bytes = bytes;
+    nv_texture_bytes += bytes;
+    entry->frame = nv_frames;
     entry->used = ++nv_clock;
     for (unsigned y = 0; y < entry->height; ++y) {
         for (unsigned x = 0; x < entry->width; ++x) {

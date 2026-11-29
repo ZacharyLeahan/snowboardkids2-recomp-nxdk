@@ -24,6 +24,12 @@ static int nv_stream_init(void) {
 static void nv_flush(void) {
     if (nv_count == nv_first) return;
     __asm__ volatile("sfence" ::: "memory");
+    /* A swap or stream wrap reuses addresses from the previous draws. */
+    if (nv_first == 0) {
+        uint32_t *p = pb_begin();
+        p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
+        pb_end(p);
+    }
     glDrawArrays(GL_TRIANGLES,nv_first,nv_count-nv_first);
     nv_first = nv_count;
 }
