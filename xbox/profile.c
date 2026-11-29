@@ -33,9 +33,10 @@ void profile_end(long long begin, int present) {
     ++presented;
     DWORD end = GetTickCount();
     if (end - start < 2000) return;
-    double ms = 1000.0 / frequency.QuadPart;
-    fprintf(logfile, "%lu,%lu,%u,%.2f,%.2f\n", end, end-start, presented,
-            InterlockedExchange(&render_ticks, 0)*ms, InterlockedExchange(&present_ticks, 0)*ms);
+    unsigned long render_ms = (unsigned long)(1000LL * InterlockedExchange(&render_ticks, 0) / frequency.QuadPart);
+    unsigned long present_ms = (unsigned long)(1000LL * InterlockedExchange(&present_ticks, 0) / frequency.QuadPart);
+    fprintf(logfile, "%lu,%lu,%u,%lu,%lu\n", end, end-start, presented,
+            render_ms, present_ms);
     fflush(logfile);
     start = end;
     presented = 0;
