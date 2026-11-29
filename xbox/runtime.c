@@ -232,7 +232,7 @@ int main(void) {
     FILE *marker = fopen("D:\\profile.on", "rb");
     if (marker) {
         fclose(marker);
-        boot_log = fopen("D:\\boot.log", "wb");
+        boot_log = fopen("D:\\boot.log", "ab");
     }
     trace("SK2 entry\r\n");
     SDL_Init(SDL_INIT_GAMECONTROLLER);
@@ -425,14 +425,25 @@ HLE(osGetTime) {
 
 static SDL_GameController* pads[4];
 static void poll_pads(void) {
+    static bool exit_pending;
+    static DWORD exit_start;
     SDL_PumpEvents();
     SDL_GameControllerUpdate();
-    if (pads[0] && SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_BACK) &&
+    if (pads[0] && SDL_GameControllerGetAttached(pads[0]) &&
+        SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_BACK) &&
         SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_START) &&
         SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 24000 &&
         SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 24000) {
-        trace("controller dashboard return\r\n");
-        XLaunchXBE(NULL);
+        DWORD now = GetTickCount();
+        if (!exit_pending) {
+            exit_start = now;
+            exit_pending = true;
+        } else if (now - exit_start >= 1000) {
+            trace("controller dashboard return\r\n");
+            XLaunchXBE(NULL);
+        }
+    } else {
+        exit_pending = false;
     }
     for (unsigned i = 0; i < COUNT(pads); ++i) {
         if (pads[i] && !SDL_GameControllerGetAttached(pads[i])) {
