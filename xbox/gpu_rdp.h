@@ -23,6 +23,7 @@ struct nv_texture {
 };
 enum { NV_TEXTURE_BUDGET = 3 * 1024 * 1024 };
 static struct nv_texture nv_cache[96];
+static struct nv_texture *nv_recent[8];
 static unsigned nv_texture_bytes;
 
 /* RDP edge X fields are signed 28-bit values. Their unused high nibbles
@@ -132,20 +133,28 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         uint32_t hash = 2166136261u;
         for (unsigned i = 0; i < sizeof(rdp->tmem); i += 4) {
             uint32_t word;
-            memcpy(&word, rdp->tmem + i, 4);
+            __builtin_memcpy(&word, rdp->tmem + i, sizeof(word));
             hash = (hash ^ word) * 16777619u;
         }
         nv_hash = hash;
         nv_dirty = false;
     }
     unsigned use_palette = rdp->other_modes.en_tlut, kind = rdp->other_modes.tlut_type;
+    struct nv_texture *recent = nv_recent[tile_id];
+    if (recent && recent->id && recent->hash == nv_hash && recent->use_palette == use_palette &&
+        recent->kind == kind && !__builtin_memcmp(&recent->tile, tile, sizeof(*tile))) {
+        recent->used = ++nv_clock;
+        recent->frame = nv_frames;
+        return recent;
+    }
     struct nv_texture *entry = nv_cache;
     for (unsigned i = 0; i < sizeof(nv_cache)/sizeof(*nv_cache); ++i) {
         struct nv_texture *item = &nv_cache[i];
         if (item->id && item->hash == nv_hash && item->use_palette == use_palette && item->kind == kind &&
-            !memcmp(&item->tile, tile, sizeof(*tile))) {
+            !__builtin_memcmp(&item->tile, tile, sizeof(*tile))) {
             item->used = ++nv_clock;
             item->frame = nv_frames;
+            nv_recent[tile_id] = item;
             return item;
         }
         if (item->used < entry->used) entry = item;
@@ -198,6 +207,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tile->cs ? GL_CLAMP_TO_EDGE : tile->ms ? GL_MIRRORED_REPEAT : GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tile->ct ? GL_CLAMP_TO_EDGE : tile->mt ? GL_MIRRORED_REPEAT : GL_REPEAT);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entry->width, entry->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nv_pixels);
+    nv_recent[tile_id] = entry;
     return entry;
 }
 static void nv_flag(GLenum cap, int enabled) {
@@ -215,9 +225,9 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
         rdp->other_modes.cycle_type,nv_argb(rdp->prim_color),nv_argb(rdp->env_color),
         ((unsigned)rdp->clip.xh<<16)|rdp->clip.xl,((unsigned)rdp->clip.yh<<16)|rdp->clip.yl};
     static uint32_t previous[sizeof(key)/sizeof(*key)];
-    if (nv_state_valid && !memcmp(previous,key,sizeof(key))) return tex;
+    if (nv_state_valid && !__builtin_memcmp(previous,key,sizeof(key))) return tex;
     nv_flush();
-    memcpy(previous,key,sizeof(key));
+    __builtin_memcpy(previous,key,sizeof(key));
     nv_state_valid = true;
     if (tex) glBindTexture(GL_TEXTURE_2D,tex->id);
     nv_flag(GL_DEPTH_TEST, depth && rdp->other_modes.z_compare_en);
@@ -281,7 +291,7 @@ static void nv_draw_triangle(const struct nv_vertex vertices[3], unsigned op, co
     for (unsigned i = 0; i < 3; ++i) {
         const struct nv_vertex *v = &vertices[i];
         float q = rdp->other_modes.persp_tex_en ? v->w : 1.f;
-        if (op & 4) memcpy(nv_current.rgba,v->color,4); else nv_rgba(255,255,255,255);
+        if (op & 4) __builtin_memcpy(nv_current.rgba,v->color,4); else nv_rgba(255,255,255,255);
         if (tex) nv_uv(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
                               nv_coord(v->t,tex->tile.shift_t,tex->tile.tl,tex->height));
         float z = 1.f - v->z/511.5f;
