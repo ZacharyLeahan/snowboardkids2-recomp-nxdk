@@ -26,6 +26,26 @@ for file, old, new in [
     ("n64video/rdp.c", "#define AL_SCALE_MAX 4", "#define AL_SCALE_MAX 1"),
     # Zero means every scanline belongs to this worker, avoiding modulo per row.
     ("n64video/rdp.c", "state[wid].stride = num_workers;", "state[wid].stride = 0;"),
+    ("rdp_emit_f3dex2.c", '#include "rdp_emit_f3dex2.h"', '#include "rdp_emit_f3dex2.h"\n#include "gpu_vertices.h"'),
+    ("rdp_emit_f3dex2.c", "gsp_triangle_fifo(gsp, fifo,", "xbox_triangle_fifo(gsp, fifo,"),
+    ("rdp_emit_f3dex2.c", "/* Resolve an N64 segmented", """/* Drain prior state before handing projected geometry to the NV2A. */
+static void xbox_triangle_fifo(GSPState *s, RdpFifo *f, int a, int b, int c, int texture, int depth)
+{
+    if (gpu_direct_enabled() && f->flush) {
+        if (f->used) f->flush(f);
+        gpu_direct_batch = gpu_direct_target();
+    }
+    gsp_triangle_fifo(s, f, a, b, c, texture, depth);
+    gpu_direct_batch = 0;
+}
+
+/* Resolve an N64 segmented"""),
+    ("rdp_emit_bridge.c", '#include "rdp_emit_bridge.h"', '#include "rdp_emit_bridge.h"\n#include "gpu_vertices.h"'),
+    ("rdp_emit_bridge.c", "    n = try_rsp_tri_write", """    if (gpu_direct_batch && v0->scr_valid && v1->scr_valid && v2->scr_valid) {
+        gpu_direct_triangle(v0, v1, v2, tile, textured, z_buffered, shaded);
+        return 0;
+    }
+    n = try_rsp_tri_write"""),
     ("rdp_emit_frontend.c", "#include \"rdp_emit_frontend.h\"", "#include \"rdp_emit_frontend.h\"\n#include \"gpu_vertices.h\""),
     ("rdp_emit_frontend.c", "            if (nc > 0)\n                total += nc;", """            if (nc > 0) {
                 gpu_save_triangle(cmd + total, bv);

@@ -36,6 +36,19 @@ static struct nv_triangle nv_triangles[1024];
 static unsigned nv_next;
 static unsigned nv_frames, nv_primitives;
 
+static void nv_convert_vertex(struct nv_vertex *out, const BridgeVertex *v) {
+    out->x = v->scr_x / 65536.f;
+    out->y = v->scr_y / 65536.f;
+    out->z = v->scr_z / 65536.f;
+    out->w = v->cw > 0 ? v->cw / 65536.f : 1.f;
+    out->s = v->sv / 32.f;
+    out->t = v->tv / 32.f;
+    out->color[0] = v->r >> 16;
+    out->color[1] = v->g >> 16;
+    out->color[2] = v->b >> 16;
+    out->color[3] = v->a >> 16;
+}
+
 void gpu_save_triangle(int32_t *cmd, const BridgeVertex vertices[3]) {
     if (!nv_active) return;
     unsigned tag = (++nv_next % 1024) + 1;
@@ -45,16 +58,7 @@ void gpu_save_triangle(int32_t *cmd, const BridgeVertex vertices[3]) {
         cmd[k] = ((uint32_t)cmd[k] & 0xfffffff) | (((tag >> (4*i)) & 15u)<<28);
         const BridgeVertex *v = &vertices[i];
         struct nv_vertex *out = &rec->vertex[i];
-        out->x = v->scr_x / 65536.f;
-        out->y = v->scr_y / 65536.f;
-        out->z = v->scr_z / 65536.f;
-        out->w = v->cw > 0 ? v->cw / 65536.f : 1.f;
-        out->s = v->sv / 32.f;
-        out->t = v->tv / 32.f;
-        out->color[0] = v->r >> 16;
-        out->color[1] = v->g >> 16;
-        out->color[2] = v->b >> 16;
-        out->color[3] = v->a >> 16;
+        nv_convert_vertex(out,v);
     }
     memcpy(rec->header,cmd,sizeof(rec->header));
 }
@@ -271,6 +275,36 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     return true;
 }
 
+static void nv_draw_triangle(const struct nv_vertex vertices[3], unsigned op, const struct nv_texture *tex) {
+    struct rdp_state *rdp = &state[0];
+    nv_begin(GL_TRIANGLES);
+    for (unsigned i = 0; i < 3; ++i) {
+        const struct nv_vertex *v = &vertices[i];
+        float q = rdp->other_modes.persp_tex_en ? v->w : 1.f;
+        if (op & 4) memcpy(nv_current.rgba,v->color,4); else nv_rgba(255,255,255,255);
+        if (tex) nv_uv(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
+                              nv_coord(v->t,tex->tile.shift_t,tex->tile.tl,tex->height));
+        float z = 1.f - v->z/511.5f;
+        if (z < -1.f) z = -1.f;
+        if (z > 1.f) z = 1.f;
+        nv_vertex(v->x*q,v->y*q,z*q,q);
+    }
+}
+
+int gpu_direct_enabled(void) { return nv_active; }
+int gpu_direct_target(void) { return nv_display(&state[0]); }
+int gpu_direct_batch;
+void gpu_direct_triangle(const BridgeVertex *a, const BridgeVertex *b, const BridgeVertex *c,
+                         unsigned tile, int textured, int depth, int shaded) {
+    struct nv_vertex vertices[3];
+    nv_convert_vertex(&vertices[0], a);
+    nv_convert_vertex(&vertices[1], b);
+    nv_convert_vertex(&vertices[2], c);
+    unsigned op = 8 | (!!shaded << 2) | (!!textured << 1) | !!depth;
+    nv_draw_triangle(vertices, op, nv_state(tile & 7, textured, depth));
+    ++nv_primitives;
+}
+
 static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
                          const float dx[8], const float de[8]) {
     struct rdp_state *rdp = &state[wid];
@@ -283,18 +317,7 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
                  | (((uint32_t)cmd[6] >> 28) << 8);
     if (tag && tag <= 1024 && !memcmp(cmd,nv_triangles[tag-1].header,8*sizeof(*cmd))) {
         const struct nv_triangle *tri = &nv_triangles[tag-1];
-        nv_begin(GL_TRIANGLES);
-        for (unsigned i = 0; i < 3; ++i) {
-            const struct nv_vertex *v = &tri->vertex[i];
-            float q = rdp->other_modes.persp_tex_en ? v->w : 1.f;
-            if (op & 4) memcpy(nv_current.rgba,v->color,4); else nv_rgba(255,255,255,255);
-            if (tex) nv_uv(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
-                                  nv_coord(v->t,tex->tile.shift_t,tex->tile.tl,tex->height));
-            float z = 1.f - v->z/511.5f;
-            if (z < -1.f) z = -1.f;
-            if (z > 1.f) z = 1.f;
-            nv_vertex(v->x*q,v->y*q,z*q,q);
-        }
+        nv_draw_triangle(tri->vertex,op,tex);
         return true;
     }
     float top = SIGN(cmd[1],14)*.25f, mid = SIGN(cmd[1]>>16,14)*.25f;
