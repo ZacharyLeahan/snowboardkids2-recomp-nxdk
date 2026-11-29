@@ -14,7 +14,9 @@
 #define HLE(name) void name##_recomp(uint8_t* rdram, recomp_context* ctx)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 static uint8_t memory[8 * 1024 * 1024];
+enum { ROM_SIZE = 16 * 1024 * 1024 };
 static FILE* cartridge;
+static uint8_t *cached_rom;
 static bool active[COUNT(section_table)];
 static int32_t addresses[COUNT(section_table)];
 int32_t* section_addresses = addresses;
@@ -91,11 +93,32 @@ void cop0_status_write(recomp_context* ctx, gpr value) {
     ctx->f_odd = ctx->mips3_float_mode ? &ctx->f1.u32l : &ctx->f0.u32h;
 }
 
-static void dma(uint32_t rom, uint32_t ram, uint32_t size) {
-    uint32_t dest = ram & 0x1fffffff;
-    if (dest > sizeof(memory) || size > sizeof(memory) - dest || rom > 0x1000000 || size > 0x1000000 - rom)
-        unavailable("invalid cartridge DMA");
-    EnterCriticalSection(&lock);
+/* Keep cartridge sample fetches off the hard disk when memory permits. */
+static void cache_cartridge(void) {
+    cached_rom = malloc(ROM_SIZE);
+    if (!cached_rom) return;
+    if (fread(cached_rom, 1, ROM_SIZE, cartridge) != ROM_SIZE)
+        unavailable("cartridge read");
+    for (unsigned i = 0; i < ROM_SIZE; i += 4) {
+        uint32_t word;
+        memcpy(&word, cached_rom + i, 4);
+        word = __builtin_bswap32(word);
+        memcpy(cached_rom + i, &word, 4);
+    }
+    fclose(cartridge);
+    cartridge = NULL;
+}
+
+static void read_cartridge(uint32_t rom, uint32_t dest, unsigned size) {
+    if (cached_rom) {
+        if (((rom | dest | size) & 3) == 0) {
+            memcpy(memory + dest, cached_rom + rom, size);
+        } else {
+            for (unsigned i = 0; i < size; ++i)
+                memory[(dest+i)^3] = cached_rom[(rom+i)^3];
+        }
+        return;
+    }
     if (fseek(cartridge, rom, SEEK_SET))
         unavailable("cartridge seek");
     uint8_t block[1024];
@@ -107,6 +130,13 @@ static void dma(uint32_t rom, uint32_t ram, uint32_t size) {
             memory[(dest + n + j) ^ 3] = block[j];
         n += count;
     }
+}
+static void dma(uint32_t rom, uint32_t ram, uint32_t size) {
+    uint32_t dest = ram & 0x1fffffff;
+    if (dest > sizeof(memory) || size > sizeof(memory) - dest || rom > 0x1000000 || size > 0x1000000 - rom)
+        unavailable("invalid cartridge DMA");
+    EnterCriticalSection(&lock);
+    read_cartridge(rom, dest, size);
     for (unsigned i = 2; i < COUNT(section_table); ++i) {
         SectionTableEntry* s = &section_table[i];
         uint32_t offset = rom - s->rom_addr;
@@ -189,6 +219,7 @@ int main(void) {
     for (unsigned i = 0; i < COUNT(section_table); ++i)
         addresses[i] = section_table[i].ram_addr;
     active[0] = active[1] = true;
+    cache_cartridge();
     dma(0x1000, 0x80000400, 0x100000);
     recomp_context boot = { 0 };
     cop0_status_write(&boot, 0);
