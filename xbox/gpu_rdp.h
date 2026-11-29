@@ -130,6 +130,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     struct rdp_state *rdp = &state[0];
     struct tile *tile = &rdp->tile[tile_id];
     if (nv_dirty) {
+        long long begin = profile_begin();
         uint32_t hash = 2166136261u;
         for (unsigned i = 0; i < sizeof(rdp->tmem); i += 4) {
             uint32_t word;
@@ -138,6 +139,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         }
         nv_hash = hash;
         nv_dirty = false;
+        profile_texture(begin, 0);
     }
     unsigned use_palette = rdp->other_modes.en_tlut, kind = rdp->other_modes.tlut_type;
     struct nv_texture *recent = nv_recent[tile_id];
@@ -159,6 +161,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         }
         if (item->used < entry->used) entry = item;
     }
+    long long begin = profile_begin();
     nv_flush();
     nv_state_valid = false;
     unsigned width = nv_dimension(tile->sh, tile->sl, tile->mask_s);
@@ -208,6 +211,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tile->ct ? GL_CLAMP_TO_EDGE : tile->mt ? GL_MIRRORED_REPEAT : GL_REPEAT);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entry->width, entry->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nv_pixels);
     nv_recent[tile_id] = entry;
+    profile_texture(begin, width * height);
     return entry;
 }
 static void nv_flag(GLenum cap, int enabled) {

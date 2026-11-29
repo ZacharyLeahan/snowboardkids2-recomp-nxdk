@@ -2,3 +2,4 @@
 void profile_init(void);
 long long profile_begin(void);
 void profile_end(long long begin, int present);
+void profile_texture(long long begin, unsigned pixels);
