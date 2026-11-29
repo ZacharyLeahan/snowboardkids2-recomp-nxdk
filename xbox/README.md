@@ -1,0 +1,39 @@
+# Snowboard Kids 2 for original Xbox
+
+The Xbox executable runs the USA game's MIPS code as statically recompiled Pentium III code. It streams cartridge DMA from a local ROM and runs F3DEX2 and S2DEX display lists through the single-worker angrylion software renderer. Audio uses the ABI1 command processor and nxdk SDL2. The renderer currently targets the game's 320 × 240 framebuffer and doubles it for 640 × 480 output.
+
+## Run
+
+Copy the contents of `build-xbox/bin` into one game directory on a homebrew-enabled original Xbox. Launch `default.xbe` from the dashboard. The executable expects `snowboardkids2.z64` beside it. For xemu, mount the locally built `build-xbox/snowboardkids2.iso` and use a 64 MiB machine. The staged directory and disc contain private game data.
+
+| Xbox input | N64 input |
+| --- | --- |
+| Left stick | Control stick |
+| A / X | A / B |
+| Start / D-pad | Start / D-pad |
+| Left / right trigger | Z / R |
+| White (left shoulder) | L |
+| Right stick | C buttons |
+| Y / B | C-up / C-down |
+
+Cartridge saves use a 512-byte EEPROM file at `E:\UDATA\534B3202\game.eep`. Controller Pak and rumble peripherals are currently reported as absent.
+
+## Build
+
+Use a shell with Git, Python 3, CMake, Ninja, a host C++ compiler and the activated nxdk toolchain. On Windows use an MSYS2 MinGW64 shell. Set `NXDK_DIR` to your SDK checkout. From the repository root run the following commands with the path to your own big-endian USA ROM. The preparation script verifies its SHA-1 before generating any game code.
+
+```sh
+git submodule update --init snowboardkids2-recomp-syms lib/N64ModernRuntime
+git -C lib/N64ModernRuntime submodule update --init --recursive N64Recomp
+cmake -S lib/N64ModernRuntime/N64Recomp -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-host --target N64RecompCLI -j8
+python xbox/prepare_rdp.py
+python xbox/prepare.py "/path/to/Snowboard Kids 2 (USA).z64" build-host/N64Recomp.exe
+make -C xbox -j8
+```
+
+Use `build-host/N64Recomp` on Linux. The Xbox build uses the pinned game symbols, the recompiler from the pinned N64ModernRuntime, and a pinned [ParaLLEl N64](https://github.com/libretro/parallel-n64/tree/e45e68bcccfd43acf0d4676243712c58b1d4dbe2) graphics/audio implementation. Unsupported guest services print their name and stop the calling thread to aid debugging.
+
+## Validation
+
+A 64 MiB xemu run booted through the Atlus and Racdym screens, accepted menu input, created a new Story session, loaded character selection, and entered the first three-lap race. During lap one the rider collected coins and the guest player-one steering value changed from +31 to 0 after release. Audio fidelity, persistent save reload, multiplayer, a full race finish, and physical Xbox frame rate have not been verified.

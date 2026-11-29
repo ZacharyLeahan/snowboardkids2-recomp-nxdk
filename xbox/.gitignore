@@ -1,0 +1,4 @@
+*.c.d
+*.obj
+/main.exe
+__pycache__/

@@ -1,3 +1,5 @@
+**Original Xbox port** · [Build, install, and controller mapping](xbox/README.md)
+
 # Snowboard Kids 2: Recompiled
 
 [Snowboard Kids 2: Recompiled](https://github.com/cdlewis/snowboardkids2-recomp) is a project that uses [N64: Recompiled](https://github.com/Mr-Wiseguy/N64Recomp) to **statically recompile** Snowboard Kids 2 into a native port with many new features, enhancements, and extensive mod support. This project uses [RT64](https://github.com/rt64/rt64) as the rendering engine to provide some of these enhancements.
