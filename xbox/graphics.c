@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
+
 extern void unavailable(const char*);
 static uint8_t* ram;
 static uint32_t dmem[1024], dp[DP_NUM_REG], vi[VI_NUM_REG], mi;
@@ -58,20 +59,29 @@ void graphics_present(unsigned address) {
     address &= 0x1fffffff;
     if (address + 320 * 240 * 2 > ram_size())
         return;
-    const uint32_t *src = (const uint32_t *)(ram + address);
-    uint32_t *dst = (uint32_t *)XVideoGetFB();
+    const uint8_t *src = ram + address;
+    uint8_t *dst = XVideoGetFB();
+    const uint64_t opaque = UINT64_C(0x8000800080008000);
     for (unsigned y = 0; y < 240; ++y) {
-        for (unsigned x = 0; x < 320; x += 2) {
-            /* Guest words contain the left pixel in the high half.
-             * Both formats have five bits per channel. Drop coverage. */
-            uint32_t pair = *src++;
-            uint32_t left = (pair >> 17) | 0x8000;
-            uint32_t right = ((pair >> 1) & 0x7fff) | 0x8000;
-            dst[x] = dst[320+x] = left * 0x10001u;
-            dst[x+1] = dst[321+x] = right * 0x10001u;
+        for (unsigned x = 0; x < 1280; x += 16) {
+            /* Drop coverage and double four pixels in each of two output rows.
+             * Word-swapped N64 RAM holds adjacent pixels in reverse order. */
+            __asm__ volatile(
+                "movq (%0), %%mm0\n\t"
+                "psrlw $1, %%mm0\n\t"
+                "por %2, %%mm0\n\t"
+                "pshufw $0x05, %%mm0, %%mm1\n\t"
+                "pshufw $0xaf, %%mm0, %%mm0\n\t"
+                "movntq %%mm1, (%1)\n\t"
+                "movntq %%mm0, 8(%1)\n\t"
+                "movntq %%mm1, 1280(%1)\n\t"
+                "movntq %%mm0, 1288(%1)"
+                :: "r"(src), "r"(dst + x), "m"(opaque) : "mm0", "mm1", "memory");
+            src += 8;
         }
-        dst += 640;
+        dst += 2560;
     }
+    __asm__ volatile("emms" ::: "memory");
     XVideoFlushFB();
 }
 void msg_error(const char* fmt, ...) {
