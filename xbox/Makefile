@@ -18,7 +18,13 @@ NXDK_CFLAGS += -I$(RDP) -I$(NXDK_DIR)/lib/zlib
 AUDIO := $(BUILD)/parallel-n64/mupen64plus-rsp-hle/src
 SRCS += $(CURDIR)/audio_task.c $(addprefix $(AUDIO)/,alist_audio.c alist.c audio.c resample_hq.c hle_memory.c)
 $(CURDIR)/audio_task.obj: NXDK_CFLAGS += -I$(AUDIO)
+PBGL_DIR := $(BUILD)/pbgl
+NXDK_CFLAGS += -I$(PBGL_DIR)/include
 include $(NXDK_DIR)/Makefile
+include $(PBGL_DIR)/config_pbgl.make
+main.exe: $(PBGL_LIB)
 $(GAME:.c=.obj) $(CURDIR)/runtime.obj $(GEN)/missing.obj: $(GEN)/recomp.h $(CURDIR)/multiply.h
 
 $(GEN_XISO): $(OUTPUT_DIR)/snowboardkids2.z64
+$(RDP)/n64video.obj: $(CURDIR)/gpu_rdp.h $(CURDIR)/gpu_combiner.h $(CURDIR)/gpu_vertices.h
+$(RDP)/rdp_emit_frontend.obj: $(CURDIR)/gpu_vertices.h

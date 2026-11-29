@@ -1,0 +1,287 @@
+/* Included after the pinned RDP tile and texture decoders. */
+#include <GL/gl.h>
+#include <GL/glext.h>
+#include <pbgl.h>
+#include "gpu_vertices.h"
+#include "profile.h"
+#include <pbkit/pbkit.h>
+#include <pbkit/outer.h>
+
+static bool nv_active, nv_drawn, nv_dirty = true;
+static uint32_t nv_hash;
+static unsigned nv_clock;
+static uint8_t nv_pixels[256 * 256 * 4];
+struct nv_texture {
+    uint32_t hash;
+    struct tile tile;
+    unsigned use_palette, kind, width, height, used;
+    GLuint id;
+};
+static struct nv_texture nv_cache[24];
+
+/* RDP edge X fields are signed 28-bit values. Their unused high nibbles
+ * carry a side-table index through the HLE command FIFO. The scalar RDP
+ * still receives every original coefficient for offscreen targets. */
+struct nv_triangle {
+    uint32_t header[8];
+    struct nv_vertex { float x,y,z,w,s,t; uint8_t color[4]; } vertex[3];
+};
+static struct nv_triangle nv_triangles[1024];
+static unsigned nv_next;
+static unsigned nv_frames, nv_primitives;
+
+void gpu_save_triangle(int32_t *cmd, const BridgeVertex vertices[3]) {
+    if (!nv_active) return;
+    unsigned tag = (++nv_next % 1024) + 1;
+    struct nv_triangle *rec = &nv_triangles[tag-1];
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned k = 2 + i*2;
+        cmd[k] = ((uint32_t)cmd[k] & 0xfffffff) | (((tag >> (4*i)) & 15u)<<28);
+        const BridgeVertex *v = &vertices[i];
+        struct nv_vertex *out = &rec->vertex[i];
+        out->x = v->scr_x / 65536.f;
+        out->y = v->scr_y / 65536.f;
+        out->z = v->scr_z / 65536.f;
+        out->w = v->cw > 0 ? v->cw / 65536.f : 1.f;
+        out->s = v->s / (32.f * 65536.f);
+        out->t = v->t / (32.f * 65536.f);
+        out->color[0] = v->r >> 16;
+        out->color[1] = v->g >> 16;
+        out->color[2] = v->b >> 16;
+        out->color[3] = v->a >> 16;
+    }
+    memcpy(rec->header,cmd,sizeof(rec->header));
+}
+
+/* pbkit describes each target as a moving DMA base with a zero offset.
+ * Name the same surfaces in its full-VRAM DMA context so the render target
+ * also has an explicit address for xbased. Tile 1 is pbkit's depth surface. */
+static void nv_target(void) {
+    uint32_t color = (uintptr_t)pb_back_buffer() & 0x03ffffff;
+    uint32_t depth = VIDEOREG(NV_PFB_TILE + 16) & 0x03ffc000;
+    uint32_t *p = pb_begin();
+    p = pb_push1(p, NV097_SET_CONTEXT_DMA_COLOR, 3);
+    p = pb_push1(p, NV097_SET_SURFACE_COLOR_OFFSET, color);
+    if (depth) {
+        p = pb_push1(p, NV097_SET_CONTEXT_DMA_ZETA, 3);
+        p = pb_push1(p, NV097_SET_SURFACE_ZETA_OFFSET, depth);
+    }
+    pb_end(p);
+}
+int gpu_start(void) {
+    if (pbgl_init(1)) return 0;
+    glViewport(0, 0, 640, 480);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, 320, 240, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_LIGHTING);
+    glDepthFunc(GL_LEQUAL);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glAlphaFunc(GL_GREATER, 0);
+    pbgl_set_swap_interval(0);
+    pb_show_front_screen();
+    nv_target();
+    nv_active = true;
+    return 1;
+}
+
+void gpu_end_task(void) {
+    if (nv_drawn) {
+        long long begin = profile_begin();
+        pbgl_swap_buffers();
+        nv_target();
+        ++nv_frames;
+        profile_end(begin, 1);
+    }
+    nv_drawn = false;
+}
+static void gpu_tmem_changed(void) { nv_dirty = true; }
+
+static bool nv_display(const struct rdp_state *rdp) {
+    /* The USA game rotates three contiguous 320x240 render targets. */
+    return rdp->fb_width == 320 && (rdp->fb_address == 0x38f800 ||
+        rdp->fb_address == 0x3b5000 || rdp->fb_address == 0x3da800);
+}
+static unsigned nv_dimension(int last, int first, int mask) {
+    unsigned wanted = mask ? 1u << mask : last >= first ? (unsigned)(last-first)/4 + 1 : 1;
+    unsigned n = 1;
+    while (n < wanted && n < 256) n *= 2;
+    return n;
+}
+static struct nv_texture *nv_texture(unsigned tile_id) {
+    struct rdp_state *rdp = &state[0];
+    struct tile *tile = &rdp->tile[tile_id];
+    if (nv_dirty) {
+        uint32_t hash = 2166136261u;
+        for (unsigned i = 0; i < sizeof(rdp->tmem); i += 4) {
+            uint32_t word;
+            memcpy(&word, rdp->tmem + i, 4);
+            hash = (hash ^ word) * 16777619u;
+        }
+        nv_hash = hash;
+        nv_dirty = false;
+    }
+    unsigned use_palette = rdp->other_modes.en_tlut, kind = rdp->other_modes.tlut_type;
+    struct nv_texture *entry = nv_cache;
+    for (unsigned i = 0; i < sizeof(nv_cache)/sizeof(*nv_cache); ++i) {
+        struct nv_texture *item = &nv_cache[i];
+        if (item->id && item->hash == nv_hash && item->use_palette == use_palette && item->kind == kind &&
+            !memcmp(&item->tile, tile, sizeof(*tile))) {
+            item->used = ++nv_clock;
+            glBindTexture(GL_TEXTURE_2D, item->id);
+            return item;
+        }
+        if (item->used < entry->used) entry = item;
+    }
+    if (entry->id) glDeleteTextures(1, &entry->id);
+    entry->hash = nv_hash;
+    entry->tile = *tile;
+    entry->use_palette = use_palette;
+    entry->kind = kind;
+    entry->width = nv_dimension(tile->sh, tile->sl, tile->mask_s);
+    entry->height = nv_dimension(tile->th, tile->tl, tile->mask_t);
+    entry->used = ++nv_clock;
+    for (unsigned y = 0; y < entry->height; ++y) {
+        for (unsigned x = 0; x < entry->width; ++x) {
+            struct color c, c1, c2, c3;
+            if (use_palette) fetch_texel_entlut_quadro_nearest(0,&c,&c1,&c2,&c3,x,y,tile_id,0,0);
+            else fetch_texel(0,&c,x,y,tile_id);
+            uint8_t *pixel = nv_pixels + 4*(y*entry->width+x);
+            pixel[0] = c.r; pixel[1] = c.g; pixel[2] = c.b; pixel[3] = c.a;
+        }
+    }
+    glGenTextures(1, &entry->id);
+    glBindTexture(GL_TEXTURE_2D, entry->id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tile->cs ? GL_CLAMP_TO_EDGE : tile->ms ? GL_MIRRORED_REPEAT : GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tile->ct ? GL_CLAMP_TO_EDGE : tile->mt ? GL_MIRRORED_REPEAT : GL_REPEAT);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entry->width, entry->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nv_pixels);
+    return entry;
+}
+static void nv_flag(GLenum cap, int enabled) {
+    if (enabled) glEnable(cap); else glDisable(cap);
+}
+static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
+    struct rdp_state *rdp = &state[0];
+    nv_drawn = true;
+    nv_flag(GL_DEPTH_TEST, depth && rdp->other_modes.z_compare_en);
+    glDepthMask(depth && rdp->other_modes.z_update_en);
+    nv_flag(GL_BLEND, rdp->other_modes.force_blend);
+    nv_flag(GL_ALPHA_TEST, rdp->other_modes.alpha_compare_en || rdp->other_modes.cvg_times_alpha);
+    nv_flag(GL_TEXTURE_2D, texture);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(rdp->clip.xh/2, 480-rdp->clip.yl/2, (rdp->clip.xl-rdp->clip.xh)/2,
+              (rdp->clip.yl-rdp->clip.yh)/2);
+    return texture ? nv_texture(tile) : NULL;
+}
+static float nv_coord(float v, int shift, int base, unsigned dim) {
+    float factor = shift <= 10 ? 1.f/(1u << shift) : (float)(1u << (16-shift));
+    return (v * factor - base * .25f) / dim;
+}
+#include "gpu_combiner.h"
+
+static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
+    struct rdp_state *rdp = &state[wid];
+    if (!nv_active) return false;
+    float x0 = ((cmd[1] >> 12) & 4095)*.25f, y0 = (cmd[1]&4095)*.25f;
+    float x1 = ((cmd[0] >> 12) & 4095)*.25f, y1 = (cmd[0]&4095)*.25f;
+    if (rdp->other_modes.cycle_type >= CYCLE_TYPE_COPY) { x1 += 1; y1 += 1; }
+    if (op == 0x36 && rdp->fb_address == rdp->zb_address && rdp->fb_width == 320) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(x0*2,480-y1*2,(x1-x0)*2,(y1-y0)*2);
+        glDepthMask(GL_TRUE);
+        glClearDepth(1);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        return true;
+    }
+    if (!nv_display(rdp)) return false;
+    unsigned tile = (cmd[1] >> 24) & 7;
+    struct nv_texture *tex = nv_state(tile, op != 0x36, false);
+    if (tex) glColor4ub(255,255,255,255);
+    else if (rdp->other_modes.cycle_type == CYCLE_TYPE_FILL) {
+        unsigned c = rdp->fill_color;
+        glColor4ub(((c>>11)&31)*255/31,((c>>6)&31)*255/31,((c>>1)&31)*255/31,255);
+    } else glColor4ub(rdp->prim_color.r,rdp->prim_color.g,rdp->prim_color.b,rdp->prim_color.a);
+    nv_begin(GL_QUADS);
+    for (unsigned i = 0; i < 4; ++i) {
+        float x = i == 1 || i == 2 ? x1 : x0, y = i >= 2 ? y1 : y0;
+        if (tex) {
+            float ds = (int16_t)(cmd[3]>>16)/1024.f, dt = (int16_t)cmd[3]/1024.f;
+            if (rdp->other_modes.cycle_type == CYCLE_TYPE_COPY) ds *= .25f;
+            float u = (int16_t)(cmd[2]>>16)/32.f + ds*(op == 0x25 ? y-y0 : x-x0);
+            float v = (int16_t)cmd[2]/32.f + dt*(op == 0x25 ? x-x0 : y-y0);
+            glTexCoord2f(nv_coord(u,tex->tile.shift_s,tex->tile.sl,tex->width),
+                         nv_coord(v,tex->tile.shift_t,tex->tile.tl,tex->height));
+        }
+        glVertex3f(x,y,0);
+    }
+    glEnd();
+    return true;
+}
+
+static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
+                         const float dx[8], const float de[8]) {
+    struct rdp_state *rdp = &state[wid];
+    unsigned op = ((uint32_t)cmd[0] >> 24) & 63;
+    if (!nv_active || !nv_display(rdp) || op < 8 || op > 15) return false;
+    unsigned tile = (cmd[0] >> 16) & 7;
+    struct nv_texture *tex = nv_state(tile, op & 2, op & 1);
+    ++nv_primitives;
+    unsigned tag = ((uint32_t)cmd[2] >> 28) | (((uint32_t)cmd[4] >> 28) << 4)
+                 | (((uint32_t)cmd[6] >> 28) << 8);
+    if (tag && tag <= 1024 && !memcmp(cmd,nv_triangles[tag-1].header,8*sizeof(*cmd))) {
+        const struct nv_triangle *tri = &nv_triangles[tag-1];
+        nv_begin(GL_TRIANGLES);
+        for (unsigned i = 0; i < 3; ++i) {
+            const struct nv_vertex *v = &tri->vertex[i];
+            float q = rdp->other_modes.persp_tex_en ? v->w : 1.f;
+            if (op & 4) glColor4ubv(v->color); else glColor4ub(255,255,255,255);
+            if (tex) glTexCoord2f(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
+                                  nv_coord(v->t,tex->tile.shift_t,tex->tile.tl,tex->height));
+            float z = 1.f - v->z/511.5f;
+            if (z < -1.f) z = -1.f;
+            if (z > 1.f) z = 1.f;
+            glVertex4f(v->x*q,v->y*q,z*q,q);
+        }
+        glEnd();
+        return true;
+    }
+    float top = SIGN(cmd[1],14)*.25f, mid = SIGN(cmd[1]>>16,14)*.25f;
+    float bottom = SIGN(cmd[0],14)*.25f;
+    float major = SIGN(cmd[4],28)/65536.f, mslope = SIGN(cmd[5],30)/65536.f;
+    float base_y = (SIGN(cmd[1],14) & ~3)*.25f;
+    for (unsigned half = 0; half < 2; ++half) {
+        float y0 = half ? mid : top, y1 = half ? bottom : mid;
+        if (y1 <= y0) continue;
+        float minor = SIGN(cmd[half ? 2 : 6],28)/65536.f;
+        float slope = SIGN(cmd[half ? 3 : 7],30)/65536.f;
+        nv_begin(GL_QUADS);
+        for (unsigned i = 0; i < 4; ++i) {
+            float y = i < 2 ? y0 : y1;
+            float major_x = major + (y-base_y)*mslope;
+            float x = i == 0 || i == 3 ? major_x : minor+(y-(half ? mid : base_y))*slope;
+            float v[8];
+            for (unsigned k = 0; k < 8; ++k)
+                v[k] = (attr[k] + (y-base_y)*de[k] + (x-major_x)*dx[k])/65536.f;
+            if (op & 4) glColor4f(v[0]/255.f,v[1]/255.f,v[2]/255.f,v[3]/255.f);
+            else glColor4ub(255,255,255,255);
+            float q = 1.f;
+            if (tex) {
+                float divisor = 1.f;
+                if (rdp->other_modes.persp_tex_en && v[6] > .01f) {
+                    divisor = v[6]/32768.f;
+                    q = 1.f/divisor;
+                }
+                glTexCoord2f(nv_coord(v[4]/(32.f*divisor),tex->tile.shift_s,tex->tile.sl,tex->width),
+                             nv_coord(v[5]/(32.f*divisor),tex->tile.shift_t,tex->tile.tl,tex->height));
+            }
+            glVertex4f(x*q,y*q,(1.f-v[7]/16384.f)*q,q);
+        }
+        glEnd();
+    }
+    return true;
+}

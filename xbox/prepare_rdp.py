@@ -13,6 +13,10 @@ if not repo.exists():
 subprocess.run(["git", "-C", repo, "sparse-checkout", "set", "mupen64plus-video-angrylion",
                 "mupen64plus-rsp-hle"], check=True)
 subprocess.run(["git", "-C", repo, "checkout", "--detach", PIN], check=True)
+pbgl = OUT / "pbgl"
+if not pbgl.exists():
+    subprocess.run(["git", "clone", "--no-checkout", "https://github.com/fgsfdsfgs/pbgl.git", pbgl], check=True)
+subprocess.run(["git", "-C", pbgl, "checkout", "--detach", "017ab17c4530bf3e2ad446a50de9b18ea6011548"], check=True)
 dest = OUT / "rdp"
 shutil.copytree(repo / "mupen64plus-video-angrylion", dest, dirs_exist_ok=True)
 for file, old, new in [
@@ -22,6 +26,23 @@ for file, old, new in [
     ("n64video/rdp.c", "#define AL_SCALE_MAX 4", "#define AL_SCALE_MAX 1"),
     # Zero means every scanline belongs to this worker, avoiding modulo per row.
     ("n64video/rdp.c", "state[wid].stride = num_workers;", "state[wid].stride = 0;"),
+    ("rdp_emit_frontend.c", "#include \"rdp_emit_frontend.h\"", "#include \"rdp_emit_frontend.h\"\n#include \"gpu_vertices.h\""),
+    ("rdp_emit_frontend.c", "            if (nc > 0)\n                total += nc;", """            if (nc > 0) {
+                gpu_save_triangle(cmd + total, bv);
+                total += nc;
+            }"""),
+    ("n64video/rdp.c", '#include "rdp/rasterizer.c"', '#include "gpu_rdp.h"\n#include "rdp/rasterizer.c"'),
+    ("n64video/rdp/rasterizer.c", "    dzdy = ewdata[43];", """    dzdy = ewdata[43];
+    if (gpu_triangle(wid, ewdata, (float[]){r,g,b,a,s,t,w,z},
+                     (float[]){drdx,dgdx,dbdx,dadx,dsdx,dtdx,dwdx,dzdx},
+                     (float[]){drde,dgde,dbde,dade,dsde,dtde,dwde,dzde}))
+        return;"""),
+    *[("n64video/rdp/rasterizer.c", signature + "\n{", signature + "\n{\n    if (gpu_rect(wid, args, " + str(op) + ")) return;")
+      for name, op in [("rdp_fill_rect", 0x36), ("rdp_tex_rect", 0x24), ("rdp_tex_rect_flip", 0x25)]
+      for signature in [f"void {name}(uint32_t wid, const uint32_t* args)"]],
+    ("n64video.c", "                rdp_cmd(0, cmd_buf);", """                if (rdp_cmd_id == 0x30 || rdp_cmd_id == 0x33 || rdp_cmd_id == 0x34)
+                    gpu_tmem_changed();
+                rdp_cmd(0, cmd_buf);"""),
     ("n64video.c", "#include <memory.h>", "#include <string.h>"),
 ]:
     path = dest / file

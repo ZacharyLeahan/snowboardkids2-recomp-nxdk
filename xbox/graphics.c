@@ -1,12 +1,18 @@
 #include "n64video.h"
+#include "profile.h"
 #include "rdp_emit_backend.h"
 #include "rdp_emit_hle.h"
 #include "vdac.h"
 #include <string.h>
 #include <hal/video.h>
+#include <pbkit/pbkit.h>
 #include <stdio.h>
 #include <stdarg.h>
 
+
+extern int gpu_start(void);
+extern void gpu_end_task(void);
+static int gpu_enabled;
 
 extern void unavailable(const char*);
 static uint8_t* ram;
@@ -49,16 +55,30 @@ void graphics_init(uint8_t* rdram) {
     cfg.parallel = false;
     cfg.upscale = 1;
     n64video_init(&cfg);
+    FILE *marker = fopen("D:\\nv2a.on", "rb");
+    if (marker) {
+        fclose(marker);
+        XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);
+        gpu_enabled = gpu_start();
+        if (!gpu_enabled) unavailable("NV2A initialization");
+    }
     rdp_emit_set_backend(&backend);
 }
 void graphics_task(uint32_t* task) {
     memcpy(&dmem[0xfc0 / 4], task, 64);
     rdp_emit_hle_process_dlist();
+    if (gpu_enabled) gpu_end_task();
+}
+void graphics_wait_vblank(void) {
+    if (gpu_enabled) pb_wait_for_vbl();
+    else XVideoWaitForVBlank();
 }
 void graphics_present(unsigned address) {
+    if (gpu_enabled) return;
     address &= 0x1fffffff;
     if (address + 320 * 240 * 2 > ram_size())
         return;
+    long long begin = profile_begin();
     const uint8_t *src = ram + address;
     uint8_t *dst = XVideoGetFB();
     const uint64_t opaque = UINT64_C(0x8000800080008000);
@@ -83,6 +103,7 @@ void graphics_present(unsigned address) {
     }
     __asm__ volatile("emms" ::: "memory");
     XVideoFlushFB();
+    profile_end(begin, 1);
 }
 void msg_error(const char* fmt, ...) {
     char s[200];

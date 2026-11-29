@@ -224,6 +224,7 @@ HLE(osSetThreadPri) {
 
 void graphics_init(uint8_t*);
 void graphics_present(unsigned);
+void graphics_wait_vblank(void);
 void graphics_task(uint32_t*);
 void audio_task(uint8_t*, uint32_t*);
 int main(void) {
@@ -355,7 +356,7 @@ static void post_event(unsigned index) {
 static DWORD WINAPI retrace(void* unused) {
     unsigned tick = 0;
     for (;;) {
-        XVideoWaitForVBlank();
+        graphics_wait_vblank();
         if (vi_queue && ++tick >= vi_interval) {
             message_op(memory, vi_queue, vi_message, false, 1);
             tick = 0;
@@ -376,9 +377,7 @@ HLE(osViSetSpecialFeatures) {
 }
 HLE(osViSwapBuffer) {
     framebuffer = ctx->r4;
-    long long begin = profile_begin();
     graphics_present(framebuffer);
-    profile_end(begin, 1);
 }
 HLE(osViGetNextFramebuffer) {
     ctx->r2 = (gpr) (int32_t) framebuffer;
