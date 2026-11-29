@@ -1,10 +1,13 @@
 /* Included after the pinned RDP tile and texture decoders. */
+#include <pbkit/pbkit.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <pbgl.h>
 #include "gpu_vertices.h"
 #include "profile.h"
-#include <pbkit/pbkit.h>
+#include "gpu_stream.h"
+#include "gpu_combiner.h"
+
 #include <pbkit/outer.h>
 
 static bool nv_active, nv_drawn, nv_dirty = true;
@@ -43,8 +46,8 @@ void gpu_save_triangle(int32_t *cmd, const BridgeVertex vertices[3]) {
         out->y = v->scr_y / 65536.f;
         out->z = v->scr_z / 65536.f;
         out->w = v->cw > 0 ? v->cw / 65536.f : 1.f;
-        out->s = v->s / (32.f * 65536.f);
-        out->t = v->t / (32.f * 65536.f);
+        out->s = v->sv / 32.f;
+        out->t = v->tv / 32.f;
         out->color[0] = v->r >> 16;
         out->color[1] = v->g >> 16;
         out->color[2] = v->b >> 16;
@@ -83,6 +86,7 @@ int gpu_start(void) {
     glAlphaFunc(GL_GREATER, 0);
     pbgl_set_swap_interval(0);
     pb_show_front_screen();
+    if (!nv_stream_init()) return 0;
     nv_target();
     nv_active = true;
     return 1;
@@ -90,9 +94,12 @@ int gpu_start(void) {
 
 void gpu_end_task(void) {
     if (nv_drawn) {
+        nv_flush();
         long long begin = profile_begin();
         pbgl_swap_buffers();
         nv_target();
+        nv_first = nv_count = 0; /* pbGL waits for GPU idle on swap. */
+        nv_state_valid = false;
         ++nv_frames;
         profile_end(begin, 1);
     }
@@ -131,12 +138,16 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         if (item->id && item->hash == nv_hash && item->use_palette == use_palette && item->kind == kind &&
             !memcmp(&item->tile, tile, sizeof(*tile))) {
             item->used = ++nv_clock;
-            glBindTexture(GL_TEXTURE_2D, item->id);
             return item;
         }
         if (item->used < entry->used) entry = item;
     }
-    if (entry->id) glDeleteTextures(1, &entry->id);
+    nv_flush();
+    nv_state_valid = false;
+    if (entry->id) {
+        glFinish();
+        glDeleteTextures(1, &entry->id);
+    }
     entry->hash = nv_hash;
     entry->tile = *tile;
     entry->use_palette = use_palette;
@@ -168,6 +179,19 @@ static void nv_flag(GLenum cap, int enabled) {
 static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     struct rdp_state *rdp = &state[0];
     nv_drawn = true;
+    struct nv_texture *tex = texture ? nv_texture(tile) : NULL;
+    unsigned flags = (depth && rdp->other_modes.z_compare_en) |
+        ((depth && rdp->other_modes.z_update_en) << 1) | (rdp->other_modes.force_blend << 2) |
+        ((rdp->other_modes.alpha_compare_en || rdp->other_modes.cvg_times_alpha) << 3);
+    uint32_t key[] = {flags,tex ? tex->id : 0,rdp->combine_raw0,rdp->combine_raw1,
+        rdp->other_modes.cycle_type,nv_argb(rdp->prim_color),nv_argb(rdp->env_color),
+        ((unsigned)rdp->clip.xh<<16)|rdp->clip.xl,((unsigned)rdp->clip.yh<<16)|rdp->clip.yl};
+    static uint32_t previous[sizeof(key)/sizeof(*key)];
+    if (nv_state_valid && !memcmp(previous,key,sizeof(key))) return tex;
+    nv_flush();
+    memcpy(previous,key,sizeof(key));
+    nv_state_valid = true;
+    if (tex) glBindTexture(GL_TEXTURE_2D,tex->id);
     nv_flag(GL_DEPTH_TEST, depth && rdp->other_modes.z_compare_en);
     glDepthMask(depth && rdp->other_modes.z_update_en);
     nv_flag(GL_BLEND, rdp->other_modes.force_blend);
@@ -176,14 +200,13 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     glEnable(GL_SCISSOR_TEST);
     glScissor(rdp->clip.xh/2, 480-rdp->clip.yl/2, (rdp->clip.xl-rdp->clip.xh)/2,
               (rdp->clip.yl-rdp->clip.yh)/2);
-    return texture ? nv_texture(tile) : NULL;
+    nv_set_combiner();
+    return tex;
 }
 static float nv_coord(float v, int shift, int base, unsigned dim) {
     float factor = shift <= 10 ? 1.f/(1u << shift) : (float)(1u << (16-shift));
     return (v * factor - base * .25f) / dim;
 }
-#include "gpu_combiner.h"
-
 static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     struct rdp_state *rdp = &state[wid];
     if (!nv_active) return false;
@@ -191,6 +214,8 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     float x1 = ((cmd[0] >> 12) & 4095)*.25f, y1 = (cmd[0]&4095)*.25f;
     if (rdp->other_modes.cycle_type >= CYCLE_TYPE_COPY) { x1 += 1; y1 += 1; }
     if (op == 0x36 && rdp->fb_address == rdp->zb_address && rdp->fb_width == 320) {
+        nv_flush();
+        nv_state_valid = false;
         glEnable(GL_SCISSOR_TEST);
         glScissor(x0*2,480-y1*2,(x1-x0)*2,(y1-y0)*2);
         glDepthMask(GL_TRUE);
@@ -201,11 +226,11 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     if (!nv_display(rdp)) return false;
     unsigned tile = (cmd[1] >> 24) & 7;
     struct nv_texture *tex = nv_state(tile, op != 0x36, false);
-    if (tex) glColor4ub(255,255,255,255);
+    if (tex) nv_rgba(255,255,255,255);
     else if (rdp->other_modes.cycle_type == CYCLE_TYPE_FILL) {
         unsigned c = rdp->fill_color;
-        glColor4ub(((c>>11)&31)*255/31,((c>>6)&31)*255/31,((c>>1)&31)*255/31,255);
-    } else glColor4ub(rdp->prim_color.r,rdp->prim_color.g,rdp->prim_color.b,rdp->prim_color.a);
+        nv_rgba(((c>>11)&31)*255/31,((c>>6)&31)*255/31,((c>>1)&31)*255/31,255);
+    } else nv_rgba(rdp->prim_color.r,rdp->prim_color.g,rdp->prim_color.b,rdp->prim_color.a);
     nv_begin(GL_QUADS);
     for (unsigned i = 0; i < 4; ++i) {
         float x = i == 1 || i == 2 ? x1 : x0, y = i >= 2 ? y1 : y0;
@@ -214,12 +239,11 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
             if (rdp->other_modes.cycle_type == CYCLE_TYPE_COPY) ds *= .25f;
             float u = (int16_t)(cmd[2]>>16)/32.f + ds*(op == 0x25 ? y-y0 : x-x0);
             float v = (int16_t)cmd[2]/32.f + dt*(op == 0x25 ? x-x0 : y-y0);
-            glTexCoord2f(nv_coord(u,tex->tile.shift_s,tex->tile.sl,tex->width),
+            nv_uv(nv_coord(u,tex->tile.shift_s,tex->tile.sl,tex->width),
                          nv_coord(v,tex->tile.shift_t,tex->tile.tl,tex->height));
         }
-        glVertex3f(x,y,0);
+        nv_vertex(x,y,0,1);
     }
-    glEnd();
     return true;
 }
 
@@ -239,15 +263,14 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
         for (unsigned i = 0; i < 3; ++i) {
             const struct nv_vertex *v = &tri->vertex[i];
             float q = rdp->other_modes.persp_tex_en ? v->w : 1.f;
-            if (op & 4) glColor4ubv(v->color); else glColor4ub(255,255,255,255);
-            if (tex) glTexCoord2f(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
+            if (op & 4) memcpy(nv_current.rgba,v->color,4); else nv_rgba(255,255,255,255);
+            if (tex) nv_uv(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
                                   nv_coord(v->t,tex->tile.shift_t,tex->tile.tl,tex->height));
             float z = 1.f - v->z/511.5f;
             if (z < -1.f) z = -1.f;
             if (z > 1.f) z = 1.f;
-            glVertex4f(v->x*q,v->y*q,z*q,q);
+            nv_vertex(v->x*q,v->y*q,z*q,q);
         }
-        glEnd();
         return true;
     }
     float top = SIGN(cmd[1],14)*.25f, mid = SIGN(cmd[1]>>16,14)*.25f;
@@ -267,8 +290,8 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
             float v[8];
             for (unsigned k = 0; k < 8; ++k)
                 v[k] = (attr[k] + (y-base_y)*de[k] + (x-major_x)*dx[k])/65536.f;
-            if (op & 4) glColor4f(v[0]/255.f,v[1]/255.f,v[2]/255.f,v[3]/255.f);
-            else glColor4ub(255,255,255,255);
+            if (op & 4) nv_rgba(nv_clamp(v[0]),nv_clamp(v[1]),nv_clamp(v[2]),nv_clamp(v[3]));
+            else nv_rgba(255,255,255,255);
             float q = 1.f;
             if (tex) {
                 float divisor = 1.f;
@@ -276,12 +299,11 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
                     divisor = v[6]/32768.f;
                     q = 1.f/divisor;
                 }
-                glTexCoord2f(nv_coord(v[4]/(32.f*divisor),tex->tile.shift_s,tex->tile.sl,tex->width),
+                nv_uv(nv_coord(v[4]/(32.f*divisor),tex->tile.shift_s,tex->tile.sl,tex->width),
                              nv_coord(v[5]/(32.f*divisor),tex->tile.shift_t,tex->tile.tl,tex->height));
             }
-            glVertex4f(x*q,y*q,(1.f-v[7]/16384.f)*q,q);
+            nv_vertex(x*q,y*q,(1.f-v[7]/16384.f)*q,q);
         }
-        glEnd();
     }
     return true;
 }

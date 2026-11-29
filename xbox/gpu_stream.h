@@ -1,0 +1,57 @@
+/* Submit adjacent primitives sharing RDP state as one NV2A vertex array. */
+struct nv_stream_vertex {
+    float position[4], uv[2];
+    uint8_t rgba[4];
+};
+enum { NV_STREAM_SIZE = 8192 };
+static struct nv_stream_vertex *nv_stream;
+static struct nv_stream_vertex nv_current, nv_quad[4];
+static unsigned nv_first, nv_count, nv_quad_count;
+static GLenum nv_mode;
+static bool nv_state_valid;
+
+static int nv_stream_init(void) {
+    nv_stream = pbgl_alloc(sizeof(*nv_stream) * NV_STREAM_SIZE);
+    if (!nv_stream) return 0;
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glVertexPointer(4, GL_FLOAT, sizeof(*nv_stream), nv_stream->position);
+    glTexCoordPointer(2, GL_FLOAT, sizeof(*nv_stream), nv_stream->uv);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(*nv_stream), nv_stream->rgba);
+    return 1;
+}
+static void nv_flush(void) {
+    if (nv_count == nv_first) return;
+    __asm__ volatile("sfence" ::: "memory");
+    glDrawArrays(GL_TRIANGLES,nv_first,nv_count-nv_first);
+    nv_first = nv_count;
+}
+static void nv_begin(GLenum mode) {
+    if (nv_count + 6 > NV_STREAM_SIZE) {
+        nv_flush();
+        glFinish();
+        nv_first = nv_count = 0;
+    }
+    nv_mode = mode;
+    nv_quad_count = 0;
+}
+static void nv_rgba(unsigned r, unsigned g, unsigned b, unsigned a) {
+    nv_current.rgba[0]=r; nv_current.rgba[1]=g; nv_current.rgba[2]=b; nv_current.rgba[3]=a;
+}
+static float nv_clamp(float n) { return n < 0 ? 0 : n > 255 ? 255 : n; }
+static void nv_uv(float s, float t) { nv_current.uv[0]=s; nv_current.uv[1]=t; }
+static void nv_vertex(float x, float y, float z, float w) {
+    nv_current.position[0]=x; nv_current.position[1]=y;
+    nv_current.position[2]=z; nv_current.position[3]=w;
+    if (nv_mode == GL_TRIANGLES) {
+        nv_stream[nv_count++] = nv_current;
+    } else {
+        nv_quad[nv_quad_count++] = nv_current;
+        if (nv_quad_count == 4) {
+            static const uint8_t indices[6] = {0,1,2,0,2,3};
+            for (unsigned i = 0; i < 6; ++i)
+                nv_stream[nv_count++] = nv_quad[indices[i]];
+        }
+    }
+}

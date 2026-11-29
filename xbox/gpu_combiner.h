@@ -21,7 +21,7 @@ static unsigned nv_inputs(unsigned a, unsigned b, unsigned c, unsigned d) {
 static unsigned nv_argb(struct color c) {
     return ((unsigned)c.a<<24)|((unsigned)c.r<<16)|((unsigned)c.g<<8)|(unsigned)c.b;
 }
-static void nv_begin(GLenum mode) {
+static void nv_set_combiner(void) {
     struct rdp_state *r = &state[0];
     static uint32_t prev[5];
     uint32_t key[] = {r->combine_raw0,r->combine_raw1,r->other_modes.cycle_type,
@@ -65,5 +65,4 @@ static void nv_begin(GLenum mode) {
         p = pb_push1(p,NV097_SET_COMBINER_SPECULAR_FOG_CW1,0x1c00);
         pb_end(p);
     }
-    glBegin(mode);
 }

@@ -26,5 +26,5 @@ main.exe: $(PBGL_LIB)
 $(GAME:.c=.obj) $(CURDIR)/runtime.obj $(GEN)/missing.obj: $(GEN)/recomp.h $(CURDIR)/multiply.h
 
 $(GEN_XISO): $(OUTPUT_DIR)/snowboardkids2.z64
-$(RDP)/n64video.obj: $(CURDIR)/gpu_rdp.h $(CURDIR)/gpu_combiner.h $(CURDIR)/gpu_vertices.h
+$(RDP)/n64video.obj: $(CURDIR)/gpu_rdp.h $(CURDIR)/gpu_combiner.h $(CURDIR)/gpu_stream.h $(CURDIR)/gpu_vertices.h
 $(RDP)/rdp_emit_frontend.obj: $(CURDIR)/gpu_vertices.h
