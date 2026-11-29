@@ -37,3 +37,5 @@ Use `build-host/N64Recomp` on Linux. The Xbox build uses the pinned game symbols
 ## Validation
 
 A 64 MiB xemu run booted through the Atlus and Racdym screens, accepted menu input, created a new Story session, loaded character selection, and entered the first three-lap race. During lap one the rider collected coins and the guest player-one steering value changed from +31 to 0 after release. Audio fidelity, persistent save reload, multiplayer, a full race finish, and physical Xbox frame rate have not been verified.
+
+Hold both triggers, Back, and Start together to return to the dashboard. For timing on a hard-drive installation, place an empty `profile.on` beside the executable. The game writes completed presentations and cumulative graphics-task and framebuffer-copy times to `profile.csv` every two seconds.

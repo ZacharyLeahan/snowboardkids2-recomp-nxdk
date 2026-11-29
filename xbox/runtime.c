@@ -1,3 +1,5 @@
+#include "profile.h"
+#include <hal/xbox.h>
 #include <nxdk/mount.h>
 #include <SDL.h>
 #undef main
@@ -190,6 +192,7 @@ int main(void) {
     dma(0x1000, 0x80000400, 0x100000);
     recomp_context boot = { 0 };
     cop0_status_write(&boot, 0);
+    profile_init();
     graphics_init(memory);
     recomp_entrypoint(memory, &boot);
     for (;;)
@@ -287,7 +290,9 @@ HLE(osViSetSpecialFeatures) {
 }
 HLE(osViSwapBuffer) {
     framebuffer = ctx->r4;
+    long long begin = profile_begin();
     graphics_present(framebuffer);
+    profile_end(begin, 1);
 }
 HLE(osViGetNextFramebuffer) {
     ctx->r2 = (gpr) (int32_t) framebuffer;
@@ -333,6 +338,11 @@ static SDL_GameController* pads[4];
 static void poll_pads(void) {
     SDL_PumpEvents();
     SDL_GameControllerUpdate();
+    if (pads[0] && SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_BACK) &&
+        SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_START) &&
+        SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 24000 &&
+        SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 24000)
+        XLaunchXBE(NULL);
     for (unsigned i = 0; i < COUNT(pads); ++i) {
         if (pads[i] && !SDL_GameControllerGetAttached(pads[i])) {
             SDL_GameControllerClose(pads[i]);
@@ -415,7 +425,9 @@ HLE(osSpTaskStartGo) {
         unavailable("invalid SP task");
     uint32_t* task = (uint32_t*) (memory + sp_task);
     if (task[0] == 1) {
+        long long begin = profile_begin();
         graphics_task(task);
+        profile_end(begin, 0);
         post_event(4);
         post_event(9);
     } else {
