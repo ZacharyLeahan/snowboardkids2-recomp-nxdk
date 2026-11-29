@@ -452,7 +452,10 @@ HLE(__osRestoreInt) {
     ctx->status_reg |= ctx->r4 & 1;
 }
 static SDL_AudioDeviceID audio_device;
-static unsigned last_ai_bytes;
+static unsigned last_ai_bytes, audio_reserve;
+static bool audio_started;
+static uint32_t *stereo_buffer;
+static unsigned stereo_capacity;
 HLE(osAiSetFrequency) {
     if (audio_device)
         SDL_CloseAudioDevice(audio_device);
@@ -464,11 +467,14 @@ HLE(osAiSetFrequency) {
     audio_device = SDL_OpenAudioDevice(NULL, 0, &spec, NULL, 0);
     if (!audio_device)
         unavailable(SDL_GetError());
-    SDL_PauseAudioDevice(audio_device, 0);
+    last_ai_bytes = 0;
+    audio_reserve = (unsigned)spec.freq / 60 * 4;
+    audio_started = false;
     ctx->r2 = spec.freq;
 }
 HLE(osAiGetLength) {
     unsigned queued = audio_device ? SDL_GetQueuedAudioSize(audio_device) : 0;
+    queued = queued > audio_reserve ? queued - audio_reserve : 0;
     /* AI_LEN reports the active DMA. SDL can queue multiple DMA buffers. */
     unsigned remaining = queued > last_ai_bytes ? queued - last_ai_bytes : queued;
     ctx->r2 = remaining > last_ai_bytes ? last_ai_bytes : remaining;
@@ -486,22 +492,31 @@ HLE(osAiSetNextBuffer) {
         ctx->r2 = -1;
         return;
     }
-    if (last_ai_bytes && SDL_GetQueuedAudioSize(audio_device) > last_ai_bytes) {
-        ctx->r2 = -1; /* Both AI FIFO slots are occupied. */
+    if (!audio_device || size > 0x3fff8 || (address & 3)) {
+        ctx->r2 = -1;
         return;
     }
+    unsigned queued = SDL_GetQueuedAudioSize(audio_device);
+    if (last_ai_bytes && queued > audio_reserve + last_ai_bytes) {
+        ctx->r2 = -1;
+        return;
+    }
+    if (size > stereo_capacity) {
+        void *larger = realloc(stereo_buffer, size);
+        if (!larger) unavailable("audio buffer allocation");
+        stereo_buffer = larger;
+        stereo_capacity = size;
+    }
+    const uint32_t *src = (const uint32_t *)(memory + address);
+    for (unsigned i = 0; i < size / 4; ++i)
+        stereo_buffer[i] = (src[i] << 16) | (src[i] >> 16);
+    if (size && SDL_QueueAudio(audio_device, stereo_buffer, size))
+        unavailable(SDL_GetError());
     last_ai_bytes = size;
-    uint32_t samples[256];
-    while (size) {
-        unsigned bytes = size < sizeof(samples) ? size : sizeof(samples);
-        for (unsigned i = 0; i < bytes / 4; ++i) {
-            uint32_t word = *(uint32_t*) (memory + address + i * 4);
-            samples[i] = (word << 16) | (word >> 16);
-        }
-        if (SDL_QueueAudio(audio_device, samples, bytes))
-            unavailable(SDL_GetError());
-        size -= bytes;
-        address += bytes;
+    /* Start with one VI of headroom for variability in game task delivery. */
+    if (!audio_started && queued + size > audio_reserve) {
+        SDL_PauseAudioDevice(audio_device, 0);
+        audio_started = true;
     }
     ctx->r2 = 0;
 }
