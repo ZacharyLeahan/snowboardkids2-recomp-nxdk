@@ -1,4 +1,5 @@
 #include "hle_internal.h"
+#include "profile.h"
 #include "ucodes.h"
 #include <string.h>
 #include <stdio.h>
@@ -10,7 +11,9 @@ void audio_task(uint8_t* memory, uint32_t* task) {
     hle.dram = memory;
     hle.dmem = (uint8_t*) audio_dmem;
     memcpy(audio_dmem + 0xfc0 / 4, task, 64);
+    long long begin = profile_begin();
     alist_process_audio(&hle);
+    profile_audio(begin);
 }
 void rsp_break(struct hle_t* hle, unsigned status) {
 }

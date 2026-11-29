@@ -8,7 +8,7 @@ static LARGE_INTEGER frequency;
 static DWORD start;
 static unsigned presented, intervals[251], interval_count, longest_ms;
 static long long previous_present;
-static LONG render_ticks, present_ticks;
+static LONG render_ticks, present_ticks, audio_ticks;
 /* The GPU lock serializes texture work and frame presentation. */
 static unsigned texture_hashes, texture_uploads, texture_pixels;
 static long long hash_ticks, upload_ticks;
@@ -22,7 +22,7 @@ void profile_init(void) {
     QueryPerformanceFrequency(&frequency);
     fputs("end_ms,elapsed_ms,presents,graphics_ms,present_ms,p95_frame_ms,max_frame_ms,"
           "audio_analog_slots_total,audio_digital_slots_total,audio_copied_frames_total,audio_padded_frames_total,"
-          "texture_hashes,texture_hash_ms,texture_uploads,texture_pixels,texture_upload_ms\n", logfile);
+          "texture_hashes,texture_hash_ms,texture_uploads,texture_pixels,texture_upload_ms,audio_mix_ms\n", logfile);
     start = GetTickCount();
 }
 long long profile_begin(void) {
@@ -30,6 +30,12 @@ long long profile_begin(void) {
     if (!logfile) return 0;
     QueryPerformanceCounter(&now);
     return now.QuadPart;
+}
+void profile_audio(long long begin) {
+    if (!begin) return;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    InterlockedExchangeAdd(&audio_ticks, (LONG)(now.QuadPart - begin));
 }
 void profile_texture(long long begin, unsigned pixels) {
     if (!begin) return;
@@ -70,11 +76,12 @@ void profile_end(long long begin, int present) {
         intervals[ms] = 0;
     }
     struct pcm_stats audio = pcm_get_stats();
-    fprintf(logfile, "%lu,%lu,%u,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%u,%lu\n", end, end-start, presented,
+    unsigned long audio_ms = (unsigned long)(1000LL * InterlockedExchange(&audio_ticks, 0) / frequency.QuadPart);
+    fprintf(logfile, "%lu,%lu,%u,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%u,%lu,%lu\n", end, end-start, presented,
             render_ms, present_ms, p95, longest_ms, audio.analog_slots, audio.digital_slots,
             audio.copied_frames, audio.padded_frames, texture_hashes,
             (unsigned long)(hash_ticks * 1000 / frequency.QuadPart), texture_uploads, texture_pixels,
-            (unsigned long)(upload_ticks * 1000 / frequency.QuadPart));
+            (unsigned long)(upload_ticks * 1000 / frequency.QuadPart), audio_ms);
     texture_hashes = texture_uploads = texture_pixels = 0;
     hash_ticks = upload_ticks = 0;
     interval_count = longest_ms = 0;
