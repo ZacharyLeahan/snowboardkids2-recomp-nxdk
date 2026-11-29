@@ -20,11 +20,11 @@ for file, old, new in [
     ("rdp_emit_turbo3d.c", "#include <encodings/crc32.h>", "#include <zlib.h>\n#define encoding_crc32 crc32"),
     ("parallel_al.h", "64u", "1u"),
     ("n64video/rdp.c", "#define AL_SCALE_MAX 4", "#define AL_SCALE_MAX 1"),
+    # Zero means every scanline belongs to this worker, avoiding modulo per row.
+    ("n64video/rdp.c", "state[wid].stride = num_workers;", "state[wid].stride = 0;"),
     ("n64video.c", "#include <memory.h>", "#include <string.h>"),
 ]:
     path = dest / file
     src = path.read_text()
     assert old in src, file
     path.write_text(src.replace(old, new))
-
-
