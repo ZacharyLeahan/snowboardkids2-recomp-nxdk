@@ -22,7 +22,13 @@ static int32_t addresses[COUNT(section_table)];
 int32_t* section_addresses = addresses;
 static CRITICAL_SECTION lock;
 static volatile LONG failed;
-static CONDITION_VARIABLE changed;
+typedef struct QueueWaiter {
+    struct QueueWaiter *next;
+    uint32_t queue;
+    bool sending;
+    KEVENT event;
+} QueueWaiter;
+static QueueWaiter *waiters;
 
 char boot_trace[2048];
 static unsigned trace_offset;
@@ -217,7 +223,6 @@ int main(void) {
     XVideoSetMode(640, 480, 15, REFRESH_DEFAULT);
     debugPrint("Snowboard Kids 2 - native Xbox runtime\n");
     InitializeCriticalSection(&lock);
-    InitializeConditionVariable(&changed);
     cartridge = fopen("D:\\snowboardkids2.z64", "rb");
     if (!cartridge)
         unavailable("opening snowboardkids2.z64");
@@ -258,7 +263,15 @@ static int message_op(uint8_t* rdram, gpr queue, gpr msg, bool block, int direct
             LeaveCriticalSection(&lock);
             return -1;
         }
-        SleepConditionVariableCS(&changed, &lock, INFINITE);
+        QueueWaiter w = { .queue = queue, .sending = direction != 0 };
+        KeInitializeEvent(&w.event, SynchronizationEvent, FALSE);
+        QueueWaiter **tail = &waiters;
+        while (*tail)
+            tail = &(*tail)->next;
+        *tail = &w;
+        LeaveCriticalSection(&lock);
+        KeWaitForSingleObject(&w.event, Executive, KernelMode, FALSE, NULL);
+        EnterCriticalSection(&lock);
     }
     int first = MEM_W(12, queue);
     gpr buffer = (gpr) MEM_W(20, queue);
@@ -274,7 +287,15 @@ static int message_op(uint8_t* rdram, gpr queue, gpr msg, bool block, int direct
         MEM_W(index * 4, buffer) = msg;
         ++MEM_W(8, queue);
     }
-    WakeAllConditionVariable(&changed);
+    /* Only the opposite operation on this queue can now make progress. */
+    for (QueueWaiter **link = &waiters; *link; link = &(*link)->next) {
+        QueueWaiter *w = *link;
+        if (w->queue == (uint32_t)queue && w->sending == (direction == 0)) {
+            *link = w->next;
+            KeSetEvent(&w->event, 0, FALSE);
+            break;
+        }
+    }
     LeaveCriticalSection(&lock);
     return 0;
 }
