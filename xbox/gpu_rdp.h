@@ -11,6 +11,7 @@
 #include <pbkit/outer.h>
 
 static bool nv_active, nv_drawn, nv_dirty = true;
+static unsigned nv_draw_address;
 static uint32_t nv_hash;
 static unsigned nv_clock;
 static uint8_t nv_pixels[256 * 256 * 4];
@@ -94,8 +95,8 @@ int gpu_start(void) {
     return 1;
 }
 
-void gpu_end_task(void) {
-    if (nv_drawn) {
+void gpu_present(unsigned address) {
+    if (nv_drawn && nv_draw_address == address) {
         nv_flush();
         long long begin = profile_begin();
         pbgl_swap_buffers();
@@ -104,8 +105,8 @@ void gpu_end_task(void) {
         nv_state_valid = false;
         ++nv_frames;
         profile_end(begin, 1);
+        nv_drawn = false;
     }
-    nv_drawn = false;
 }
 static void gpu_tmem_changed(void) { nv_dirty = true; }
 
@@ -201,6 +202,7 @@ static void nv_flag(GLenum cap, int enabled) {
 static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     struct rdp_state *rdp = &state[0];
     nv_drawn = true;
+    nv_draw_address = rdp->fb_address;
     struct nv_texture *tex = texture ? nv_texture(tile) : NULL;
     unsigned flags = (depth && rdp->other_modes.z_compare_en) |
         ((depth && rdp->other_modes.z_update_en) << 1) | (rdp->other_modes.force_blend << 2) |

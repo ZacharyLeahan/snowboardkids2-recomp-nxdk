@@ -6,13 +6,15 @@
 #include <string.h>
 #include <hal/video.h>
 #include <pbkit/pbkit.h>
+#include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
 
 
 extern int gpu_start(void);
-extern void gpu_end_task(void);
+extern void gpu_present(unsigned address);
 static int gpu_enabled;
+static CRITICAL_SECTION gpu_lock;
 
 extern void unavailable(const char*);
 static uint8_t* ram;
@@ -60,23 +62,30 @@ void graphics_init(uint8_t* rdram) {
         unavailable("video mode");
     if (marker) {
         fclose(marker);
+        InitializeCriticalSection(&gpu_lock);
         gpu_enabled = gpu_start();
         if (!gpu_enabled) unavailable("NV2A initialization");
     }
     rdp_emit_set_backend(&backend);
 }
 void graphics_task(uint32_t* task) {
+    if (gpu_enabled) EnterCriticalSection(&gpu_lock);
     memcpy(&dmem[0xfc0 / 4], task, 64);
     rdp_emit_hle_process_dlist();
-    if (gpu_enabled) gpu_end_task();
+    if (gpu_enabled) LeaveCriticalSection(&gpu_lock);
 }
 void graphics_wait_vblank(void) {
     if (gpu_enabled) pb_wait_for_vbl();
     else XVideoWaitForVBlank();
 }
 void graphics_present(unsigned address) {
-    if (gpu_enabled) return;
     address &= 0x1fffffff;
+    if (gpu_enabled) {
+        EnterCriticalSection(&gpu_lock);
+        gpu_present(address);
+        LeaveCriticalSection(&gpu_lock);
+        return;
+    }
     if (address + 320 * 240 * 2 > ram_size())
         return;
     long long begin = profile_begin();
