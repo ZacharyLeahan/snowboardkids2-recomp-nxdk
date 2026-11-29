@@ -179,7 +179,7 @@ void audio_task(uint8_t*, uint32_t*);
 int main(void) {
     trace("SK2 entry\r\n");
     SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO);
-    XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);
+    XVideoSetMode(640, 480, 15, REFRESH_DEFAULT);
     debugPrint("Snowboard Kids 2 - native Xbox runtime\n");
     InitializeCriticalSection(&lock);
     InitializeConditionVariable(&changed);

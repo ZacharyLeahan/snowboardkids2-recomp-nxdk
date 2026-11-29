@@ -58,16 +58,21 @@ void graphics_present(unsigned address) {
     address &= 0x1fffffff;
     if (address + 320 * 240 * 2 > ram_size())
         return;
-    uint16_t* src = (uint16_t*) (ram + address);
-    uint32_t* dst = (uint32_t*) XVideoGetFB();
+    const uint32_t *src = (const uint32_t *)(ram + address);
+    uint32_t *dst = (uint32_t *)XVideoGetFB();
     for (unsigned y = 0; y < 240; ++y) {
-        for (unsigned x = 0; x < 320; ++x) {
-            uint32_t p = src[(320 * y + x) ^ 1];
-            uint32_t rgb = ((p & 0xf800) << 8) | ((p & 0x7c0) << 5) | ((p & 0x3e) << 2);
-            dst[2 * x] = dst[2 * x + 1] = dst[640 + 2 * x] = dst[641 + 2 * x] = rgb;
+        for (unsigned x = 0; x < 320; x += 2) {
+            /* Guest words contain the left pixel in the high half.
+             * Both formats have five bits per channel. Drop coverage. */
+            uint32_t pair = *src++;
+            uint32_t left = (pair >> 17) | 0x8000;
+            uint32_t right = ((pair >> 1) & 0x7fff) | 0x8000;
+            dst[x] = dst[320+x] = left * 0x10001u;
+            dst[x+1] = dst[321+x] = right * 0x10001u;
         }
-        dst += 1280;
+        dst += 640;
     }
+    XVideoFlushFB();
 }
 void msg_error(const char* fmt, ...) {
     char s[200];
