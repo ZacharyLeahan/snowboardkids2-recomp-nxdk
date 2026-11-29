@@ -33,12 +33,20 @@ static QueueWaiter *waiters;
 
 char boot_trace[2048];
 static unsigned trace_offset;
+static FILE *boot_log;
+static CRITICAL_SECTION trace_lock;
 static void trace(const char* s) {
+    EnterCriticalSection(&trace_lock);
+    if (boot_log) {
+        fputs(s, boot_log);
+        fflush(boot_log);
+    }
     unsigned size = strlen(s);
     if (size < sizeof(boot_trace) - trace_offset) {
         memcpy(boot_trace + trace_offset, s, size);
         trace_offset += size;
     }
+    LeaveCriticalSection(&trace_lock);
     while (*s) {
         for (int i = 0; i < 1024; ++i) {
             unsigned char status;
@@ -219,6 +227,12 @@ void graphics_present(unsigned);
 void graphics_task(uint32_t*);
 void audio_task(uint8_t*, uint32_t*);
 int main(void) {
+    InitializeCriticalSection(&trace_lock);
+    FILE *marker = fopen("D:\\profile.on", "rb");
+    if (marker) {
+        fclose(marker);
+        boot_log = fopen("D:\\boot.log", "wb");
+    }
     trace("SK2 entry\r\n");
     SDL_Init(SDL_INIT_GAMECONTROLLER);
     XVideoSetMode(640, 480, 15, REFRESH_DEFAULT);
@@ -230,12 +244,16 @@ int main(void) {
     for (unsigned i = 0; i < COUNT(section_table); ++i)
         addresses[i] = section_table[i].ram_addr;
     active[0] = active[1] = true;
+    trace("cartridge cache start\r\n");
     cache_cartridge();
+    trace("cartridge ready\r\n");
     dma(0x1000, 0x80000400, 0x100000);
     recomp_context boot = { 0 };
     cop0_status_write(&boot, 0);
     profile_init();
+    trace("graphics init\r\n");
     graphics_init(memory);
+    trace("game entry\r\n");
     recomp_entrypoint(memory, &boot);
     for (;;)
         Sleep(1000);
@@ -409,8 +427,10 @@ static void poll_pads(void) {
     if (pads[0] && SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_BACK) &&
         SDL_GameControllerGetButton(pads[0], SDL_CONTROLLER_BUTTON_START) &&
         SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 24000 &&
-        SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 24000)
+        SDL_GameControllerGetAxis(pads[0], SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 24000) {
+        trace("controller dashboard return\r\n");
         XLaunchXBE(NULL);
+    }
     for (unsigned i = 0; i < COUNT(pads); ++i) {
         if (pads[i] && !SDL_GameControllerGetAttached(pads[i])) {
             SDL_GameControllerClose(pads[i]);
@@ -519,8 +539,10 @@ HLE(__osRestoreInt) {
 static unsigned last_ai_bytes, audio_reserve;
 
 HLE(osAiSetFrequency) {
+    trace("AC97 init\r\n");
     if (!pcm_set_rate(ctx->r4))
         unavailable("initializing AC97 playback");
+    trace("AC97 ready\r\n");
     last_ai_bytes = 0;
     audio_reserve = (unsigned)ctx->r4 / 60 * 4;
     ctx->r2 = ctx->r4;
