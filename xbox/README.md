@@ -6,6 +6,8 @@ The Xbox executable runs the USA game's MIPS code as statically recompiled Penti
 
 Copy the contents of `build-xbox/bin` into one game directory on a homebrew-enabled original Xbox. Launch `default.xbe` from the dashboard. The executable expects `snowboardkids2.z64` beside it. For xemu, mount the locally built `build-xbox/snowboardkids2.iso` and use a 64 MiB machine. The staged directory and disc contain private game data.
 
+Place an empty `nv2a.on` beside the executable to enable the experimental GPU renderer. It draws the main color buffers with the NV2A through [pbGL](https://github.com/fgsfdsfgs/pbgl/tree/017ab17c4530bf3e2ad446a50de9b18ea6011548). Offscreen RDP targets use the software renderer. Remove the marker to select software rendering on the next launch.
+
 | Xbox input | N64 input |
 | --- | --- |
 | Left stick | Control stick |
@@ -38,6 +40,6 @@ Use `build-host/N64Recomp` on Linux. The Xbox build uses the pinned game symbols
 
 A 64 MiB xemu run booted through the Atlus and Racdym screens, accepted menu input, created a new Story session, loaded character selection, and entered the first three-lap race. During lap one the rider collected coins and the guest player-one steering value changed from +31 to 0 after release. A separate xbased run displayed the Atlus boot screen. Persistent save reload, multiplayer and a full race finish still need testing.
 
-A physical original Xbox displayed the animated intro and title. An early software-renderer build presented about 3.2 frames per second across its slower intro windows (seven presents in roughly 2.2 seconds). The opening screens ranged from 17 to 23 frames per second. Race frame rate still needs a hardware measurement. An eight-second HDMI recording of the intro contained gaps of up to 211 ms. With the descriptor-ring backend, xemu delivered nonzero stereo samples to the AC97 buffers and the playback cursor advanced. The new backend still needs an HDMI recording on hardware.
+On a physical Xbox, GPU build `fdce050` reached lap one of Sunny Mountain. It submitted 592 frames in 20.197 seconds (29.3 FPS). Across those ten two-second windows the 95th-percentile interval ranged from 71 to 85 ms, with a longest interval of 100 ms. The course showed stretched geometry and textures. A 48 kHz stereo HDMI capture during lap one contained 11.885 seconds of audio. Both channels were exactly zero for 6.2% of the recording, with a longest continuous gap of 25 ms. The run ended with a logged controller return to the dashboard.
 
-Hold both triggers, Back, and Start together to return to the dashboard. For timing on a hard-drive installation, place an empty `profile.on` beside the executable. The game writes completed presentations and cumulative graphics-task and framebuffer-copy times to `profile.csv` every two seconds.
+Hold both triggers, Back, and Start together on controller one for one second to return to the dashboard. For diagnostics on a hard-drive installation, place an empty `profile.on` beside the executable. Each launch appends startup milestones and any controller-triggered return to `boot.log`. Each launch also starts a fresh `profile.csv` with presentations, cumulative graphics and present times, and presentation intervals in milliseconds. The per-window 95th percentile saturates at 250 ms. The maximum is uncapped.
