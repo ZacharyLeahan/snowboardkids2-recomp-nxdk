@@ -242,6 +242,16 @@ static int message_op(uint8_t* rdram, gpr queue, gpr msg, bool block, int direct
     LeaveCriticalSection(&lock);
     return 0;
 }
+/* AudioInfo stores the completion queue and message immediately after OSTask.
+ * The software mixer owns separate scratch memory from the graphics interpreter.
+ * Complete its command list here so audio never waits behind triangle drawing. */
+void submitAudioTask(uint8_t *rdram, recomp_context *ctx) {
+    uint32_t address = (uint32_t)ctx->r4 & 0x1fffffff;
+    if (address > sizeof(memory) - 72 || MEM_W(0, ctx->r4) != 2)
+        unavailable("invalid audio task");
+    audio_task(rdram, (uint32_t *)(rdram + address));
+    message_op(rdram, MEM_W(64, ctx->r4), MEM_W(68, ctx->r4), true, 1);
+}
 HLE(osRecvMesg) {
     ctx->r2 = message_op(rdram, ctx->r4, ctx->r5, ctx->r6, 0);
 }

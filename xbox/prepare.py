@@ -25,6 +25,8 @@ def prepare(rom, recompiler):
     config = config.replace('"snowboardkids2.z64"', f'"{rom.resolve().as_posix()}"')
     config = config.replace('"snowboardkids2-recomp-syms/', '"../snowboardkids2-recomp-syms/')
     config = config.replace('"RecompiledFuncs"', '"generated"')
+    # On Xbox the mixer runs directly on the game audio thread.
+    config = config.replace("ignored = [", 'ignored = [\n    "submitAudioTask",')
     cfg = OUT / "xbox.toml"
     cfg.write_text(config)
     subprocess.run([recompiler.resolve(), cfg], check=True, cwd=ROOT)
@@ -42,6 +44,7 @@ def prepare(rom, recompiler):
         called.update(re.findall(r"\b(\w+_recomp)\(rdram, ctx\)", f.read_text()))
         defined.update(re.findall(r"^RECOMP_FUNC void (\w+)\(", f.read_text(), re.M))
     with (gen / "funcs.h").open("a") as prototypes:
+        prototypes.write("void submitAudioTask(uint8_t*, recomp_context*);\n")
         for name in sorted(called - declared):
             prototypes.write(f"void {name}(uint8_t*, recomp_context*);\n")
     declared.update(called)
@@ -57,4 +60,3 @@ if __name__ == "__main__":
     parser.add_argument("recompiler", type=Path)
     args = parser.parse_args()
     prepare(args.rom, args.recompiler)
-
