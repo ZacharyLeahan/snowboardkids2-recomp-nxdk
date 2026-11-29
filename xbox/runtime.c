@@ -363,12 +363,9 @@ static void poll_pads(void) {
         SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(dev);
         if (!SDL_IsGameController(dev) || SDL_GameControllerFromInstanceID(id))
             continue;
-        for (unsigned i = 0; i < COUNT(pads); ++i) {
-            if (!pads[i]) {
-                pads[i] = SDL_GameControllerOpen(dev);
-                break;
-            }
-        }
+        int port = SDL_JoystickGetDevicePlayerIndex(dev) - 1;
+        if (port >= 0 && port < (int)COUNT(pads) && !pads[port])
+            pads[port] = SDL_GameControllerOpen(dev);
     }
 }
 HLE(osContInit) {
