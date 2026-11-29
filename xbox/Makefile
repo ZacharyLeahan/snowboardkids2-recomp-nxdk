@@ -10,7 +10,7 @@ GAME := $(wildcard $(GEN)/funcs_*.c)
 ifeq ($(GAME),)
 $(error Run xbox/prepare.py first)
 endif
-SRCS := $(CURDIR)/profile.c $(CURDIR)/runtime.c $(GAME) $(GEN)/missing.c
+SRCS := $(CURDIR)/profile.c $(CURDIR)/pcm.c $(CURDIR)/runtime.c $(GAME) $(GEN)/missing.c
 NXDK_CFLAGS += -O2 -DNDEBUG -std=gnu2x -I$(GEN) -I$(CURDIR) -I$(abspath ../lib/N64ModernRuntime/librecomp/include)
 RDP := $(BUILD)/rdp
 SRCS += $(CURDIR)/graphics.c $(RDP)/n64video.c $(wildcard $(RDP)/rdp_emit*.c)

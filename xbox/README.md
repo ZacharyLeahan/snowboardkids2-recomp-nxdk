@@ -1,6 +1,6 @@
 # Snowboard Kids 2 for original Xbox
 
-The Xbox executable runs the USA game's MIPS code as statically recompiled Pentium III code. It caches the local ROM in memory when space permits, falls back to disk for cartridge DMA, and runs F3DEX2 and S2DEX display lists through the single-worker angrylion software renderer. Audio uses the ABI1 command processor and nxdk SDL2. The renderer currently targets the game's 320 × 240 framebuffer and doubles it for 640 × 480 output.
+The Xbox executable runs the USA game's MIPS code as statically recompiled Pentium III code. It caches the local ROM in memory when space permits, falls back to disk for cartridge DMA, and runs F3DEX2 and S2DEX display lists through the single-worker angrylion software renderer. The ABI1 command processor mixes game audio. The Xbox playback backend resamples stereo to 48 kHz and feeds the AC97 descriptor ring. The renderer currently targets the game's 320 × 240 framebuffer and doubles it for 640 × 480 output.
 
 ## Run
 
@@ -38,6 +38,6 @@ Use `build-host/N64Recomp` on Linux. The Xbox build uses the pinned game symbols
 
 A 64 MiB xemu run booted through the Atlus and Racdym screens, accepted menu input, created a new Story session, loaded character selection, and entered the first three-lap race. During lap one the rider collected coins and the guest player-one steering value changed from +31 to 0 after release. A separate xbased run displayed the Atlus boot screen. Persistent save reload, multiplayer and a full race finish still need testing.
 
-A physical original Xbox displayed the animated intro and title. An early software-renderer build presented about 3.2 frames per second across its slower intro windows (seven presents in roughly 2.2 seconds). The opening screens ranged from 17 to 23 frames per second. Race frame rate still needs a hardware measurement. An eight-second HDMI recording of the intro contained gaps of up to 211 ms. Later audio scheduling and scanout changes still need a comparable hardware recording.
+A physical original Xbox displayed the animated intro and title. An early software-renderer build presented about 3.2 frames per second across its slower intro windows (seven presents in roughly 2.2 seconds). The opening screens ranged from 17 to 23 frames per second. Race frame rate still needs a hardware measurement. An eight-second HDMI recording of the intro contained gaps of up to 211 ms. With the descriptor-ring backend, xemu delivered nonzero stereo samples to the AC97 buffers and the playback cursor advanced. The new backend still needs an HDMI recording on hardware.
 
 Hold both triggers, Back, and Start together to return to the dashboard. For timing on a hard-drive installation, place an empty `profile.on` beside the executable. The game writes completed presentations and cumulative graphics-task and framebuffer-copy times to `profile.csv` every two seconds.

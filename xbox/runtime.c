@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "pcm.h"
 #include <hal/xbox.h>
 #include <nxdk/mount.h>
 #include <SDL.h>
@@ -219,7 +220,7 @@ void graphics_task(uint32_t*);
 void audio_task(uint8_t*, uint32_t*);
 int main(void) {
     trace("SK2 entry\r\n");
-    SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO);
+    SDL_Init(SDL_INIT_GAMECONTROLLER);
     XVideoSetMode(640, 480, 15, REFRESH_DEFAULT);
     debugPrint("Snowboard Kids 2 - native Xbox runtime\n");
     InitializeCriticalSection(&lock);
@@ -515,31 +516,19 @@ HLE(osCartRomInit) {
 HLE(__osRestoreInt) {
     ctx->status_reg |= ctx->r4 & 1;
 }
-static SDL_AudioDeviceID audio_device;
 static unsigned last_ai_bytes, audio_reserve;
-static bool audio_started;
-static uint32_t *stereo_buffer;
-static unsigned stereo_capacity;
+
 HLE(osAiSetFrequency) {
-    if (audio_device)
-        SDL_CloseAudioDevice(audio_device);
-    SDL_AudioSpec spec = { 0 };
-    spec.freq = ctx->r4;
-    spec.format = AUDIO_S16SYS;
-    spec.channels = 2;
-    spec.samples = 512;
-    audio_device = SDL_OpenAudioDevice(NULL, 0, &spec, NULL, 0);
-    if (!audio_device)
-        unavailable(SDL_GetError());
+    if (!pcm_set_rate(ctx->r4))
+        unavailable("initializing AC97 playback");
     last_ai_bytes = 0;
-    audio_reserve = (unsigned)spec.freq / 60 * 4;
-    audio_started = false;
-    ctx->r2 = spec.freq;
+    audio_reserve = (unsigned)ctx->r4 / 60 * 4;
+    ctx->r2 = ctx->r4;
 }
 HLE(osAiGetLength) {
-    unsigned queued = audio_device ? SDL_GetQueuedAudioSize(audio_device) : 0;
+    unsigned queued = pcm_queued_bytes();
     queued = queued > audio_reserve ? queued - audio_reserve : 0;
-    /* AI_LEN reports the active DMA. SDL can queue multiple DMA buffers. */
+    /* AI_LEN reports the active DMA. The output FIFO can hold several DMA buffers. */
     unsigned remaining = queued > last_ai_bytes ? queued - last_ai_bytes : queued;
     ctx->r2 = remaining > last_ai_bytes ? last_ai_bytes : remaining;
 }
@@ -556,32 +545,20 @@ HLE(osAiSetNextBuffer) {
         ctx->r2 = -1;
         return;
     }
-    if (!audio_device || size > 0x3fff8 || (address & 3)) {
+    if (size > 0x3fff8 || (address & 3)) {
         ctx->r2 = -1;
         return;
     }
-    unsigned queued = SDL_GetQueuedAudioSize(audio_device);
+    unsigned queued = pcm_queued_bytes();
     if (last_ai_bytes && queued > audio_reserve + last_ai_bytes) {
         ctx->r2 = -1;
         return;
     }
-    if (size > stereo_capacity) {
-        void *larger = realloc(stereo_buffer, size);
-        if (!larger) unavailable("audio buffer allocation");
-        stereo_buffer = larger;
-        stereo_capacity = size;
+    if (!pcm_submit((const uint32_t *)(memory + address), size / 4)) {
+        ctx->r2 = -1;
+        return;
     }
-    const uint32_t *src = (const uint32_t *)(memory + address);
-    for (unsigned i = 0; i < size / 4; ++i)
-        stereo_buffer[i] = (src[i] << 16) | (src[i] >> 16);
-    if (size && SDL_QueueAudio(audio_device, stereo_buffer, size))
-        unavailable(SDL_GetError());
     last_ai_bytes = size;
-    /* Start with one VI of headroom for variability in game task delivery. */
-    if (!audio_started && queued + size > audio_reserve) {
-        SDL_PauseAudioDevice(audio_device, 0);
-        audio_started = true;
-    }
     ctx->r2 = 0;
 }
 
