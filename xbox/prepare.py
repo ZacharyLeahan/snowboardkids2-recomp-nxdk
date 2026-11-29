@@ -30,6 +30,15 @@ def prepare(rom, recompiler):
     cfg = OUT / "xbox.toml"
     cfg.write_text(config)
     subprocess.run([recompiler.resolve(), cfg], check=True, cwd=ROOT)
+    # Preserve first-match semantics for aliases at the same guest address.
+    tables = gen / "recomp_overlays.inl"
+    lines = tables.read_text().splitlines(keepends=True)
+    for start, line in enumerate(lines):
+        if line.startswith("static FuncEntry "):
+            end = lines.index("};\n", start + 1)
+            lines[start+1:end] = sorted(lines[start+1:end], key=lambda row:
+                int(re.search(r"\.offset = (0x[\da-fA-F]+)", row)[1], 16))
+    tables.write_text("".join(lines))
     header = SOURCE.read_text()
     start = header.index("#elif defined(_MSC_VER)", header.index("// Implementation of 64-bit"))
     end = header.index("#endif", start)

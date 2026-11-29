@@ -62,9 +62,14 @@ recomp_func_t* get_function(int32_t vram) {
         uint32_t offset = (uint32_t) vram - s->ram_addr;
         if (!active[i] || offset >= s->size)
             continue;
-        for (unsigned j = 0; j < s->num_funcs; ++j)
-            if (s->funcs[j].offset == offset)
-                return s->funcs[j].func;
+        unsigned lo = 0, hi = s->num_funcs;
+        while (lo < hi) {
+            unsigned mid = lo + (hi-lo)/2;
+            if (s->funcs[mid].offset < offset) lo = mid+1;
+            else hi = mid;
+        }
+        if (lo < s->num_funcs && s->funcs[lo].offset == offset)
+            return s->funcs[lo].func;
     }
     char message[48];
     snprintf(message, sizeof(message), "guest function %08x", (unsigned) vram);
