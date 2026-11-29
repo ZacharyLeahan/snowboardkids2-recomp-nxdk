@@ -234,8 +234,10 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     __builtin_memcpy(previous,key,sizeof(key));
     nv_state_valid = true;
     if (tex) glBindTexture(GL_TEXTURE_2D,tex->id);
-    nv_flag(GL_DEPTH_TEST, depth && rdp->other_modes.z_compare_en);
-    glDepthMask(depth && rdp->other_modes.z_update_en);
+    /* GL writes depth only while the depth test is enabled. */
+    nv_flag(GL_DEPTH_TEST, flags & 3);
+    glDepthFunc((flags & 1) ? GL_LEQUAL : GL_ALWAYS);
+    glDepthMask((flags & 2) != 0);
     nv_flag(GL_BLEND, rdp->other_modes.force_blend);
     nv_flag(GL_ALPHA_TEST, rdp->other_modes.alpha_compare_en || rdp->other_modes.cvg_times_alpha);
     nv_flag(GL_TEXTURE_2D, texture);
@@ -248,6 +250,10 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
 static float nv_coord(float v, int shift, int base, unsigned dim) {
     float factor = shift <= 10 ? 1.f/(1u << shift) : (float)(1u << (16-shift));
     return (v * factor - base * .25f) / dim;
+}
+/* The primitive depth register supplies a 15-bit constant in the high word. */
+static float nv_primitive_depth(const struct rdp_state *rdp) {
+    return 1.f - (rdp->primitive_z >> 16) * (2.f / 32767.f);
 }
 static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     struct rdp_state *rdp = &state[wid];
@@ -267,7 +273,9 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     }
     if (!nv_display(rdp)) return false;
     unsigned tile = (cmd[1] >> 24) & 7;
-    struct nv_texture *tex = nv_state(tile, op != 0x36, false);
+    bool primitive_depth = rdp->other_modes.z_source_sel && rdp->other_modes.cycle_type < CYCLE_TYPE_COPY;
+    struct nv_texture *tex = nv_state(tile, op != 0x36, primitive_depth);
+    float z = primitive_depth ? nv_primitive_depth(rdp) : 0.f;
     if (tex) nv_rgba(255,255,255,255);
     else if (rdp->other_modes.cycle_type == CYCLE_TYPE_FILL) {
         unsigned c = rdp->fill_color;
@@ -284,7 +292,7 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
             nv_uv(nv_coord(u,tex->tile.shift_s,tex->tile.sl,tex->width),
                          nv_coord(v,tex->tile.shift_t,tex->tile.tl,tex->height));
         }
-        nv_vertex(x,y,0,1);
+        nv_vertex(x,y,z,1);
     }
     return true;
 }
@@ -298,7 +306,7 @@ static void nv_draw_triangle(const struct nv_vertex vertices[3], unsigned op, co
         if (op & 4) __builtin_memcpy(nv_current.rgba,v->color,4); else nv_rgba(255,255,255,255);
         if (tex) nv_uv(nv_coord(v->s,tex->tile.shift_s,tex->tile.sl,tex->width),
                               nv_coord(v->t,tex->tile.shift_t,tex->tile.tl,tex->height));
-        float z = 1.f - v->z/511.5f;
+        float z = rdp->other_modes.z_source_sel ? nv_primitive_depth(rdp) : 1.f - v->z/511.5f;
         if (z < -1.f) z = -1.f;
         if (z > 1.f) z = 1.f;
         nv_vertex(v->x*q,v->y*q,z*q,q);
@@ -315,7 +323,7 @@ void gpu_direct_triangle(const BridgeVertex *a, const BridgeVertex *b, const Bri
     nv_convert_vertex(&vertices[1], b);
     nv_convert_vertex(&vertices[2], c);
     unsigned op = 8 | (!!shaded << 2) | (!!textured << 1) | !!depth;
-    nv_draw_triangle(vertices, op, nv_state(tile & 7, textured, depth));
+    nv_draw_triangle(vertices, op, nv_state(tile & 7, textured, depth || state[0].other_modes.z_source_sel));
     ++nv_primitives;
 }
 
@@ -325,7 +333,7 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
     unsigned op = ((uint32_t)cmd[0] >> 24) & 63;
     if (!nv_active || !nv_display(rdp) || op < 8 || op > 15) return false;
     unsigned tile = (cmd[0] >> 16) & 7;
-    struct nv_texture *tex = nv_state(tile, op & 2, op & 1);
+    struct nv_texture *tex = nv_state(tile, op & 2, (op & 1) || rdp->other_modes.z_source_sel);
     ++nv_primitives;
     unsigned tag = ((uint32_t)cmd[2] >> 28) | (((uint32_t)cmd[4] >> 28) << 4)
                  | (((uint32_t)cmd[6] >> 28) << 8);
@@ -363,7 +371,8 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
                 nv_uv(nv_coord(v[4]/(32.f*divisor),tex->tile.shift_s,tex->tile.sl,tex->width),
                              nv_coord(v[5]/(32.f*divisor),tex->tile.shift_t,tex->tile.tl,tex->height));
             }
-            nv_vertex(x*q,y*q,(1.f-v[7]/16384.f)*q,q);
+            float z = rdp->other_modes.z_source_sel ? nv_primitive_depth(rdp) : 1.f-v[7]/16384.f;
+            nv_vertex(x*q,y*q,z*q,q);
         }
     }
     return true;
