@@ -56,9 +56,10 @@ void graphics_init(uint8_t* rdram) {
     cfg.upscale = 1;
     n64video_init(&cfg);
     FILE *marker = fopen("D:\\nv2a.on", "rb");
+    if (!XVideoSetMode(640, 480, marker ? 32 : 15, REFRESH_DEFAULT))
+        unavailable("video mode");
     if (marker) {
         fclose(marker);
-        XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);
         gpu_enabled = gpu_start();
         if (!gpu_enabled) unavailable("NV2A initialization");
     }

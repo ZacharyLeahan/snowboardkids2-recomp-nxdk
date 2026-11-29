@@ -236,8 +236,7 @@ int main(void) {
     }
     trace("SK2 entry\r\n");
     SDL_Init(SDL_INIT_GAMECONTROLLER);
-    XVideoSetMode(640, 480, 15, REFRESH_DEFAULT);
-    debugPrint("Snowboard Kids 2 - native Xbox runtime\n");
+
     InitializeCriticalSection(&lock);
     cartridge = fopen("D:\\snowboardkids2.z64", "rb");
     if (!cartridge)
@@ -245,15 +244,20 @@ int main(void) {
     for (unsigned i = 0; i < COUNT(section_table); ++i)
         addresses[i] = section_table[i].ram_addr;
     active[0] = active[1] = true;
-    trace("cartridge cache start\r\n");
-    cache_cartridge();
-    trace("cartridge ready\r\n");
-    dma(0x1000, 0x80000400, 0x100000);
     recomp_context boot = { 0 };
     cop0_status_write(&boot, 0);
     profile_init();
     trace("graphics init\r\n");
     graphics_init(memory);
+    MM_STATISTICS stats = { .Length = sizeof(stats) };
+    /* Reserve room for the texture cache, kernel stacks and AC97 buffers.
+     * The ROM can stream from disk on memory-constrained machines. */
+    if (MmQueryStatistics(&stats) >= 0 && stats.AvailablePages >= (ROM_SIZE >> 12) + 2048) {
+        trace("cartridge cache start\r\n");
+        cache_cartridge();
+    }
+    trace(cached_rom ? "cartridge cached\r\n" : "cartridge streaming\r\n");
+    dma(0x1000, 0x80000400, 0x100000);
     trace("game entry\r\n");
     recomp_entrypoint(memory, &boot);
     for (;;)
