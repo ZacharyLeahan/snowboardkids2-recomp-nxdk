@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <windows.h>
+#include "pcm.h"
 
 /* Enable on an HDD installation by placing profile.on beside the XBE. */
 static FILE *logfile;
@@ -16,7 +17,8 @@ void profile_init(void) {
     logfile = fopen("D:\\profile.csv", "w");
     if (!logfile) return;
     QueryPerformanceFrequency(&frequency);
-    fputs("end_ms,elapsed_ms,presents,graphics_ms,present_ms,p95_frame_ms,max_frame_ms\n", logfile);
+    fputs("end_ms,elapsed_ms,presents,graphics_ms,present_ms,p95_frame_ms,max_frame_ms,"
+          "audio_analog_slots_total,audio_digital_slots_total,audio_copied_frames_total,audio_padded_frames_total\n", logfile);
     start = GetTickCount();
 }
 long long profile_begin(void) {
@@ -50,8 +52,10 @@ void profile_end(long long begin, int present) {
         if (rank && seen >= rank) { p95 = ms; rank = 0; }
         intervals[ms] = 0;
     }
-    fprintf(logfile, "%lu,%lu,%u,%lu,%lu,%u,%u\n", end, end-start, presented,
-            render_ms, present_ms, p95, longest_ms);
+    struct pcm_stats audio = pcm_get_stats();
+    fprintf(logfile, "%lu,%lu,%u,%lu,%lu,%u,%u,%u,%u,%u,%u\n", end, end-start, presented,
+            render_ms, present_ms, p95, longest_ms, audio.analog_slots, audio.digital_slots,
+            audio.copied_frames, audio.padded_frames);
     interval_count = longest_ms = 0;
     fflush(logfile);
     start = end;

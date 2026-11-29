@@ -11,11 +11,27 @@ static unsigned read_pos, write_pos, rate, phase;
 static int16_t previous[2];
 static bool have_previous;
 static CRITICAL_SECTION lock;
+/* Only the descriptor worker updates these counters. Snapshot related values
+ * under the FIFO lock after the worker has published its first observation. */
+static struct pcm_stats stats;
+static volatile LONG stats_ready;
+
+struct pcm_stats pcm_get_stats(void) {
+    struct pcm_stats result = {0};
+    if (InterlockedCompareExchange(&stats_ready, 0, 0)) {
+        EnterCriticalSection(&lock);
+        result = stats;
+        LeaveCriticalSection(&lock);
+    }
+    return result;
+}
 
 static void fill(unsigned slot) {
     unsigned available = write_pos - read_pos;
     uint32_t *dest = dma + slot * FRAMES;
     unsigned n = available < FRAMES ? available : FRAMES;
+    stats.copied_frames += n;
+    stats.padded_frames += FRAMES - n;
     for (unsigned i = 0; i < n; ++i)
         dest[i] = fifo[read_pos++ % FIFO];
     memset(dest + n, 0, (FRAMES - n) * sizeof(*dest));
@@ -27,14 +43,18 @@ static void fill(unsigned slot) {
 static DWORD WINAPI pump(void *unused) {
     volatile uint8_t *analog = (volatile uint8_t *)0xfec00110;
     volatile uint8_t *digital = (volatile uint8_t *)0xfec00170;
-    unsigned head = 0;
+    unsigned head = 0, digital_head = 0;
+    InterlockedExchange(&stats_ready, 1);
     for (;;) {
         unsigned ac = analog[4] & 31, dc = digital[4] & 31;
         analog[5] = (ac + 31) & 31;
         digital[5] = (dc + 31) & 31;
         unsigned advance = (ac - head) & 31;
-        if (advance) {
+        if (advance || digital_head != dc) {
             EnterCriticalSection(&lock);
+            stats.analog_slots += advance;
+            stats.digital_slots += (dc - digital_head) & 31;
+            digital_head = dc;
             while (head != ac) {
                 if (((head - ac) & 31) > LEAD && ((head - dc) & 31) > LEAD)
                     memset(dma + head * FRAMES, 0, FRAMES * sizeof(*dma));
