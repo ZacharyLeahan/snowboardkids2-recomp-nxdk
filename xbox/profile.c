@@ -5,7 +5,8 @@
 static FILE *logfile;
 static LARGE_INTEGER frequency;
 static DWORD start;
-static unsigned presented;
+static unsigned presented, intervals[251], interval_count, longest_ms;
+static long long previous_present;
 static LONG render_ticks, present_ticks;
 
 void profile_init(void) {
@@ -15,7 +16,7 @@ void profile_init(void) {
     logfile = fopen("D:\\profile.csv", "w");
     if (!logfile) return;
     QueryPerformanceFrequency(&frequency);
-    fputs("end_ms,elapsed_ms,presents,graphics_ms,present_ms\n", logfile);
+    fputs("end_ms,elapsed_ms,presents,graphics_ms,present_ms,p95_frame_ms,max_frame_ms\n", logfile);
     start = GetTickCount();
 }
 long long profile_begin(void) {
@@ -30,13 +31,28 @@ void profile_end(long long begin, int present) {
     QueryPerformanceCounter(&now);
     InterlockedExchangeAdd(present ? &present_ticks : &render_ticks, (LONG)(now.QuadPart - begin));
     if (!present) return;
+    if (previous_present) {
+        unsigned ms = (unsigned)(((now.QuadPart - previous_present) * 1000 +
+                                  frequency.QuadPart / 2) / frequency.QuadPart);
+        intervals[ms > 250 ? 250 : ms]++;
+        interval_count++;
+        if (ms > longest_ms) longest_ms = ms;
+    }
+    previous_present = now.QuadPart;
     ++presented;
     DWORD end = GetTickCount();
     if (end - start < 2000) return;
     unsigned long render_ms = (unsigned long)(1000LL * InterlockedExchange(&render_ticks, 0) / frequency.QuadPart);
     unsigned long present_ms = (unsigned long)(1000LL * InterlockedExchange(&present_ticks, 0) / frequency.QuadPart);
-    fprintf(logfile, "%lu,%lu,%u,%lu,%lu\n", end, end-start, presented,
-            render_ms, present_ms);
+    unsigned p95 = 0, rank = (interval_count * 95 + 99) / 100;
+    for (unsigned ms = 0, seen = 0; ms <= 250; ++ms) {
+        seen += intervals[ms];
+        if (rank && seen >= rank) { p95 = ms; rank = 0; }
+        intervals[ms] = 0;
+    }
+    fprintf(logfile, "%lu,%lu,%u,%lu,%lu,%u,%u\n", end, end-start, presented,
+            render_ms, present_ms, p95, longest_ms);
+    interval_count = longest_ms = 0;
     fflush(logfile);
     start = end;
     presented = 0;
