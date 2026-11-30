@@ -22,7 +22,7 @@ Cartridge saves use a 512-byte EEPROM file at `E:\UDATA\534B3202\game.eep`. Cont
 
 ## Desktop launcher export
 
-Use **Select ROM** to import your USA ROM. Once the launcher validates it, **Start game** launches the desktop version and **Create original Xbox game** opens the export destination picker. Both options are available immediately if you already imported a valid ROM.
+Use **Select ROM** to import your USA ROM. Once the launcher validates it, **Start game** launches the desktop version and **Export to original Xbox** opens the export destination picker. Both options are available immediately if you already imported a valid ROM.
 
 Choose the parent folder for the export. Copy the resulting `Snowboard Kids 2` folder, including `default.xbe`, `snowboardkids2.z64` and `nv2a.on`, to your original Xbox. Launch `default.xbe` from the dashboard. A second export to the same destination asks you to choose another folder.
 

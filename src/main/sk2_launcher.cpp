@@ -40,7 +40,7 @@ Sk2LauncherOption* xbox_option = nullptr;
 class Sk2LauncherOption : public recompui::Element {
   public:
     Sk2LauncherOption(recompui::ResourceId rid, recompui::Element* parent, const std::string& title,
-                      std::function<void()> callback, bool primary)
+                      std::function<void()> callback, bool primary, bool compact_label = false)
         : Element(rid, parent,
                   recompui::Events(recompui::EventType::Click, recompui::EventType::Hover, recompui::EventType::Focus,
                                    recompui::EventType::Enable),
@@ -84,8 +84,8 @@ class Sk2LauncherOption : public recompui::Element {
         label->set_text_align(TextAlign::Center);
         label->set_font_family("Fredoka");
         label->set_font_weight(600);
-        label->set_font_size(36.0f);
-        label->set_letter_spacing(3.96f);
+        label->set_font_size(compact_label ? 32.0f : 36.0f);
+        label->set_letter_spacing(compact_label ? 1.5f : 3.96f);
         label->set_line_height(36.0f);
         label->set_color(primary ? Color{ 255, 255, 255, 255 } : Color{ 16, 129, 224, 255 });
     }
@@ -421,8 +421,7 @@ void on_launcher_init(recompui::LauncherMenu* menu) {
     context.set_autofocus_element(start_option);
     initial_focus_pending = true;
 #ifdef SK2_XBOX_EXPORT
-    xbox_option = context.create_element<Sk2LauncherOption>(menu_container, "Create original Xbox game", export_xbox_game, false);
-    xbox_option->set_width(98.0f, Unit::Percent);
+    xbox_option = context.create_element<Sk2LauncherOption>(menu_container, "Export to original Xbox", export_xbox_game, false, true);
     xbox_option->set_enabled(rom_valid);
 #endif
 
