@@ -1,12 +1,12 @@
 # Snowboard Kids 2 for original Xbox
 
-The Xbox executable runs the USA game's MIPS code as statically recompiled Pentium III code. It caches the local ROM in memory when space permits, falls back to disk for cartridge DMA, and runs F3DEX2 and S2DEX display lists through the single-worker angrylion software renderer. The ABI1 command processor mixes game audio. The Xbox playback backend resamples stereo to 48 kHz and feeds the AC97 descriptor ring. The renderer currently targets the game's 320 × 240 framebuffer and doubles it for 640 × 480 output.
+The Xbox executable runs the USA game's MIPS code as statically recompiled Pentium III code. It caches the local ROM in memory when space permits, falls back to disk for cartridge DMA, and runs F3DEX2 and S2DEX display lists using the RDP frontend and an NV2A backend for the main color buffers. The ABI1 command processor mixes game audio. The XODK build sends the mixed stereo samples to SDL3. The nxdk build feeds the AC97 descriptor ring. The renderer currently targets the game's 320 × 240 framebuffer and doubles it for 640 × 480 output.
 
 ## Run
 
-Copy the contents of `build-xbox/bin` into one game directory on a homebrew-enabled original Xbox. Launch `default.xbe` from the dashboard. The executable expects `snowboardkids2.z64` beside it. For xemu, mount the locally built `build-xbox/snowboardkids2.iso` and use a 64 MiB machine. The staged directory and disc contain private game data.
+For XODK, mount `build-xbox/xodk-game/Snowboard_Kids_2.iso` in a 64 MiB xemu machine. The game directory is `build-xbox/xodk-game/xbox/` and includes the executable, the user's ROM, and the `nv2a.on` marker. XODK OpenGL handles on-screen geometry, and the scalar RDP handles offscreen targets. Keep the disc and staged game data private.
 
-Place an empty `nv2a.on` beside the executable to enable the experimental GPU renderer. It draws the main color buffers with the NV2A through [pbGL](https://github.com/fgsfdsfgs/pbgl/tree/017ab17c4530bf3e2ad446a50de9b18ea6011548). Offscreen RDP targets use the software renderer. Remove the marker to select software rendering on the next launch.
+For the nxdk build, the corresponding paths are `build-xbox/snowboardkids2.iso` and `build-xbox/bin/`. Its GPU backend uses pbGL. Either build can select software rendering by omitting `nv2a.on` from the game directory.
 
 | Xbox input | N64 input |
 | --- | --- |
@@ -22,19 +22,27 @@ Cartridge saves use a 512-byte EEPROM file at `E:\UDATA\534B3202\game.eep`. Cont
 
 ## Build
 
-Use a shell with Git, Python 3, CMake, Ninja, a host C++ compiler and the activated nxdk toolchain. On Windows use an MSYS2 MinGW64 shell. Set `NXDK_DIR` to your SDK checkout. From the repository root run the following commands with the path to your own big-endian USA ROM. The preparation script verifies its SHA-1 before generating any game code.
+For XODK use the v0.1.1 SDK release, LLVM 21, Git, Python 3, CMake, Ninja and a host C++ compiler. On Linux set `XODK_DIR` to the unpacked SDK folder containing `xodk.mk`. The matching SDK source supplies the internal kernel and synchronization declarations used by the runtime. [XODK v0.1.1](https://github.com/kooscode/xodk/releases/tag/v0.1.1) From the repository root run the following commands with the path to your own big-endian USA ROM. The preparation script verifies its SHA-1 before generating any game code.
 
 ```sh
 git submodule update --init snowboardkids2-recomp-syms lib/N64ModernRuntime
 git -C lib/N64ModernRuntime submodule update --init --recursive N64Recomp
 cmake -S lib/N64ModernRuntime/N64Recomp -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-host --target N64RecompCLI -j8
-python xbox/prepare_rdp.py
-python xbox/prepare.py "/path/to/Snowboard Kids 2 (USA).z64" build-host/N64Recomp.exe
-make -C xbox -j8
+git clone --depth 1 --branch v0.1.1 --sparse https://github.com/kooscode/xodk.git build-xbox/xodk-source
+git -C build-xbox/xodk-source sparse-checkout set src/runtime
+python xbox/prepare_rdp.py --sdk xodk
+python xbox/prepare.py "/path/to/Snowboard Kids 2 (USA).z64" build-host/N64Recomp
+make -f xbox/xodk/Makefile -j8 iso
 ```
 
-Use `build-host/N64Recomp` on Linux. The Xbox build uses the pinned game symbols, the recompiler from the pinned N64ModernRuntime, and a pinned [ParaLLEl N64](https://github.com/libretro/parallel-n64/tree/e45e68bcccfd43acf0d4676243712c58b1d4dbe2) graphics/audio implementation. Unsupported guest services print their name and stop the calling thread to aid debugging.
+On Windows the recompiler executable is `build-host/N64Recomp.exe`. The SDK ships Linux packaging tools. This port was also built with MSYS2 and portable LLVM 21.1.8, using a native build of XODK�s v0.1.1 `tools/cxbe` and a native `extract-xiso`. For the nxdk control build, activate nxdk, run `python xbox/prepare_rdp.py --sdk nxdk`, then run `make -C xbox -j8`. The Xbox build uses the pinned game symbols, the recompiler from the pinned N64ModernRuntime, and a pinned [ParaLLEl N64](https://github.com/libretro/parallel-n64/tree/e45e68bcccfd43acf0d4676243712c58b1d4dbe2) graphics/audio implementation. Unsupported guest services print their name and stop the calling thread to aid debugging.
+
+## XODK emulator comparison
+
+In 64 MiB xemu 0.8.139, XODK v0.1.1 and the nxdk depth-correction build each presented 600 complete frames in 20.00 seconds on Sunny Mountain lap one (30.00 FPS). Both runs used the NV2A renderer, live controller input and enabled sound. Samples cover different stretches of the opening lap. A Windows speaker-loopback recording had active stereo output in every full second of each sample. Another XODK lap-one sample measured 30.03 FPS. Streaks remained visible on the distant scenery. These measurements cover emulator performance only.
+
+xbased 1.2.15 ran the nxdk control. It stopped in XODK startup on the unimplemented kernel import `RtlVsnprintf`. Use xemu for the XODK build.
 
 ## Validation
 
