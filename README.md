@@ -1,3 +1,7 @@
+**Original Xbox port** · [Build with your own USA ROM and see the controller mapping](xbox/README.md)
+
+On Sunny Mountain in xemu with sound on, the nxdk and XODK builds both ran at 30 FPS before interpolation. The XODK renderer now draws a frame between race updates. It displayed **55.21 FPS** over the opening 20 seconds and **59.72 FPS** over the next minute while gameplay continued at 30 updates per second. [Xbox measurements and hardware results](xbox/README.md#xodk-emulator-comparison)
+
 # Snowboard Kids 2: Recompiled
 
 [Snowboard Kids 2: Recompiled](https://github.com/cdlewis/snowboardkids2-recomp) is a project that uses [N64: Recompiled](https://github.com/Mr-Wiseguy/N64Recomp) to **statically recompile** Snowboard Kids 2 into a native port with many new features, enhancements, and extensive mod support. This project uses [RT64](https://github.com/rt64/rt64) as the rendering engine to provide some of these enhancements.
