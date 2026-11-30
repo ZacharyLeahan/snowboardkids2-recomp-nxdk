@@ -86,6 +86,12 @@ void unavailable(const char* name) {
 }
 
 recomp_func_t* get_function(int32_t vram) {
+#if XBOX_MOD_RAM_SIZE
+    if ((uint32_t)vram >= 0x80800000u && (uint32_t)vram < 0x80800000u + XBOX_MOD_RAM_SIZE) {
+        recomp_func_t* callback = xbox_mod_function((uint32_t)vram);
+        if (callback) return callback;
+    }
+#endif
     for (unsigned i = 0; i < COUNT(section_table); ++i) {
         const SectionTableEntry* s = &section_table[i];
         uint32_t offset = (uint32_t) vram - s->ram_addr;
@@ -637,9 +643,24 @@ HLE(osAiSetNextBuffer) {
 }
 
 #define SAVE_DIR "E:\\UDATA\\534B3202"
-#define SAVE_PATH SAVE_DIR "\\game.eep"
+typedef struct { const char *file, *backup, *temp; } SavePaths;
+static const SavePaths normal_save = {SAVE_DIR "\\game.eep", SAVE_DIR "\\game.bak", SAVE_DIR "\\game.tmp"};
+static const SavePaths* save_paths = &normal_save;
 static uint8_t eeprom[512];
 static bool save_loaded;
+#if XBOX_MOD_RAM_SIZE
+void xbox_randomizer_save(uint8_t* rdram, recomp_context* ctx) {
+    static const char name[] = "randomizer";
+    static const SavePaths random_save = {SAVE_DIR "\\randomizer.eep", SAVE_DIR "\\randomizer.bak", SAVE_DIR "\\randomizer.tmp"};
+    for (unsigned i = 0; i < sizeof(name); ++i)
+        if (MEM_BU(i, ctx->r4) != name[i]) unavailable("unknown Randomizer save");
+    if (save_paths != &random_save) {
+        save_paths = &random_save;
+        memset(eeprom, 0, sizeof(eeprom));
+        save_loaded = false;
+    }
+}
+#endif
 static void load_save(void) {
     if (save_loaded)
         return;
@@ -647,9 +668,9 @@ static void load_save(void) {
         nxMountDrive('E', "\\Device\\Harddisk0\\Partition1");
     CreateDirectoryA("E:\\UDATA", NULL);
     CreateDirectoryA(SAVE_DIR, NULL);
-    FILE* f = fopen(SAVE_PATH, "rb");
+    FILE* f = fopen(save_paths->file, "rb");
     if (!f)
-        f = fopen(SAVE_DIR "\\game.bak", "rb");
+        f = fopen(save_paths->backup, "rb");
     if (f) {
         if (fread(eeprom, 1, sizeof(eeprom), f) != sizeof(eeprom))
             unavailable("short EEPROM save");
@@ -674,7 +695,7 @@ static void eeprom_transfer(uint8_t* rdram, recomp_context* ctx, bool write, uns
     }
     ctx->r2 = 0;
     if (write) {
-        FILE* f = fopen(SAVE_DIR "\\game.tmp", "wb");
+        FILE* f = fopen(save_paths->temp, "wb");
         if (!f) {
             ctx->r2 = -1;
             return;
@@ -684,14 +705,14 @@ static void eeprom_transfer(uint8_t* rdram, recomp_context* ctx, bool write, uns
             ctx->r2 = -1;
             return;
         }
-        if (GetFileAttributesA(SAVE_PATH) != INVALID_FILE_ATTRIBUTES) {
-            DeleteFileA(SAVE_DIR "\\game.bak");
-            if (!MoveFileA(SAVE_PATH, SAVE_DIR "\\game.bak")) {
+        if (GetFileAttributesA(save_paths->file) != INVALID_FILE_ATTRIBUTES) {
+            DeleteFileA(save_paths->backup);
+            if (!MoveFileA(save_paths->file, save_paths->backup)) {
                 ctx->r2 = -1;
                 return;
             }
         }
-        if (!MoveFileA(SAVE_DIR "\\game.tmp", SAVE_PATH)) {
+        if (!MoveFileA(save_paths->temp, save_paths->file)) {
             ctx->r2 = -1;
         } else
             memcpy(eeprom, next, sizeof(next));
