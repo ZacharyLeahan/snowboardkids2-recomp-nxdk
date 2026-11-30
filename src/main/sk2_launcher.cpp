@@ -3,6 +3,7 @@
 #ifdef SK2_XBOX_EXPORT
 #include "export.h"
 #include "sk2_xbox_xbe.h"
+#include "librecomp/mods.hpp"
 #include "nfd.h"
 #endif
 
@@ -312,7 +313,13 @@ void export_xbox_game() {
             return;
         }
         try {
-            const auto output = sk2::xbox::export_game(destination, sk2_xbox_xbe, recomp::get_rom());
+            std::vector<std::string> enabled;
+            for (const auto& mod : recomp::mods::get_all_mod_details(mod_game_id)) {
+                if (recomp::mods::is_mod_enabled(mod.mod_id)) {
+                    enabled.push_back(mod.mod_id + "@" + mod.version.to_string());
+                }
+            }
+            const auto output = sk2::xbox::export_game(destination, sk2_xbox_xbe, recomp::get_rom(), enabled);
             const auto path = output.u8string();
             const std::string message = "Xbox game created in " + std::string(path.begin(), path.end()) +
                 "\nCopy this folder to your Xbox and launch default.xbe.";
