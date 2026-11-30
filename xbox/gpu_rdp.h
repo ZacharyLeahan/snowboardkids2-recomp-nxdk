@@ -133,6 +133,12 @@ int gpu_start(void) {
 #ifdef XODK
 static void nv_flag(GLenum cap,int enabled);
 #include "xodk/frame_replay.h"
+void gpu_complete_display_task(unsigned address) {
+    if (nv_drawn && nv_draw_address == address) {
+        nv_flush();
+        draw_original_after_midpoint();
+    }
+}
 #endif
 void gpu_present(unsigned address) {
     if (nv_drawn && nv_draw_address == address) {

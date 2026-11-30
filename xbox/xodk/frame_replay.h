@@ -95,16 +95,23 @@ static void replay_frame(void) {
     glTexCoordPointer(2,GL_FLOAT,sizeof(*nv_stream),nv_stream->uv);
     glColorPointer(4,GL_UNSIGNED_BYTE,sizeof(*nv_stream),nv_stream->rgba);
 }
-static void present_interpolated(void) {
+static bool original_ready;
+
+static void draw_original_after_midpoint(void) {
+    if (!midpoint_vertices || overflow || original_ready) return;
     xodk_gl_swap_buffers();
     ++display_presents;
-    if (midpoint_vertices && !overflow) {
-        ++interpolated_presents;
-        matched_vertices += midpoint_vertices;
-        replay_frame();
-        xodk_gl_swap_buffers();
-        ++display_presents;
-    }
+    ++interpolated_presents;
+    matched_vertices += midpoint_vertices;
+    replay_frame();
+    original_ready = true;
+}
+
+static void present_interpolated(void) {
+    draw_original_after_midpoint();
+    xodk_gl_swap_buffers();
+    ++display_presents;
+    original_ready = false;
     if (overflow) ++replay_overflows;
     if (retired_count) glDeleteTextures(retired_count,retired);
     full_count = command_count = midpoint_vertices = retired_count = 0;

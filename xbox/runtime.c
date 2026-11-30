@@ -237,7 +237,7 @@ HLE(osSetThreadPri) {
 void graphics_init(uint8_t*);
 void graphics_present(unsigned);
 void graphics_wait_vblank(void);
-void graphics_task(uint32_t*);
+void graphics_task(uint32_t*, unsigned);
 void audio_task(uint8_t*, uint32_t*);
 int main(void) {
     InitializeCriticalSection(&trace_lock);
@@ -554,7 +554,7 @@ HLE(osSpTaskStartGo) {
     uint32_t* task = (uint32_t*) (memory + sp_task);
     if (task[0] == 1) {
         long long begin = profile_begin();
-        graphics_task(task);
+        graphics_task(task, sizeof(memory) - sp_task);
         profile_end(begin, 0);
         post_event(4);
         post_event(9);

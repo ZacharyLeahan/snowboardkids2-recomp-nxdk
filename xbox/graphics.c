@@ -72,10 +72,19 @@ void graphics_init(uint8_t* rdram) {
     }
     rdp_emit_set_backend(&backend);
 }
-void graphics_task(uint32_t* task) {
+void graphics_task(uint32_t* task, unsigned available) {
     if (gpu_enabled) EnterCriticalSection(&gpu_lock);
     memcpy(&dmem[0xfc0 / 4], task, 64);
     rdp_emit_hle_process_dlist();
+#ifdef XODK
+    /* The display manager waits for the requested retrace after this task.
+     * Use that window for the midpoint and keep the original for the VI swap.
+     * GraphicsTask extends OSTask with the framebuffer at 0x48 and flags at 0x4e. */
+    if (gpu_enabled && available >= 0x50 && (task[0x4c / 4] & 1)) {
+        extern void gpu_complete_display_task(unsigned address);
+        gpu_complete_display_task(task[0x48 / 4] & 0x1fffffff);
+    }
+#endif
     if (gpu_enabled) LeaveCriticalSection(&gpu_lock);
 }
 void graphics_wait_vblank(void) {
