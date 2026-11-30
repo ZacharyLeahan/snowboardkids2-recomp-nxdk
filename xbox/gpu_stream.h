@@ -11,7 +11,11 @@ static GLenum nv_mode;
 static bool nv_state_valid;
 
 static int nv_stream_init(void) {
+#ifdef XODK
+    nv_stream = malloc(sizeof(*nv_stream) * NV_STREAM_SIZE);
+#else
     nv_stream = pbgl_alloc(sizeof(*nv_stream) * NV_STREAM_SIZE);
+#endif
     if (!nv_stream) return 0;
     glEnableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -23,11 +27,13 @@ static int nv_stream_init(void) {
 }
 static void nv_flush(void) {
     if (nv_count == nv_first) return;
+#ifndef XODK
     __asm__ volatile("sfence" ::: "memory");
     /* Adjacent CPU-written batches can share a GPU vertex-cache line. */
     uint32_t *p = pb_begin();
     p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
     pb_end(p);
+#endif
     glDrawArrays(GL_TRIANGLES,nv_first,nv_count-nv_first);
     nv_first = nv_count;
 }

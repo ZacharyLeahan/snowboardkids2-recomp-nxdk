@@ -1,14 +1,21 @@
 /* Included after the pinned RDP tile and texture decoders. */
+#ifdef XODK
+#include <xodk/graphics/gl.h>
+#define GL_GLEXT_PROTOTYPES 1
+#else
 #include <pbkit/pbkit.h>
+#include <pbgl.h>
+#endif
 #include <GL/gl.h>
 #include <GL/glext.h>
-#include <pbgl.h>
 #include "gpu_vertices.h"
 #include "profile.h"
 #include "gpu_stream.h"
 #include "gpu_combiner.h"
 
+#ifndef XODK
 #include <pbkit/outer.h>
+#endif
 
 static bool nv_active, nv_drawn, nv_dirty = true;
 static unsigned nv_draw_address;
@@ -67,6 +74,7 @@ void gpu_save_triangle(int32_t *cmd, const BridgeVertex vertices[3]) {
 /* pbkit describes each target as a moving DMA base with a zero offset.
  * Name the same surfaces in its full-VRAM DMA context so the render target
  * also has an explicit address for xbased. Tile 1 is pbkit's depth surface. */
+#ifndef XODK
 static void nv_target(void) {
     uint32_t color = (uintptr_t)pb_back_buffer() & 0x03ffffff;
     uint32_t depth = VIDEOREG(NV_PFB_TILE + 16) & 0x03ffc000;
@@ -79,8 +87,19 @@ static void nv_target(void) {
     }
     pb_end(p);
 }
+#endif
 int gpu_start(void) {
+#ifdef XODK
+    xodk_gl_context_attributes attrs = xodk_gl_default_context_attributes();
+    xodk_gl_context *context = xodk_gl_create_context(&attrs, NULL);
+    if (!context || !xodk_gl_make_current(context)) return 0;
+    xodk_gl_set_swap_interval(0);
+#else
     if (pbgl_init(1)) return 0;
+    pbgl_set_swap_interval(0);
+    pb_show_front_screen();
+    nv_target();
+#endif
     glViewport(0, 0, 640, 480);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -92,10 +111,7 @@ int gpu_start(void) {
     glDepthFunc(GL_LEQUAL);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glAlphaFunc(GL_GREATER, 0);
-    pbgl_set_swap_interval(0);
-    pb_show_front_screen();
     if (!nv_stream_init()) return 0;
-    nv_target();
     nv_active = true;
     return 1;
 }
@@ -104,8 +120,12 @@ void gpu_present(unsigned address) {
     if (nv_drawn && nv_draw_address == address) {
         nv_flush();
         long long begin = profile_begin();
+#ifdef XODK
+        xodk_gl_swap_buffers();
+#else
         pbgl_swap_buffers();
         nv_target();
+#endif
         nv_first = nv_count = 0; /* pbGL waits for GPU idle on swap. */
         nv_state_valid = false;
         ++nv_frames;

@@ -4,8 +4,12 @@
 #include "rdp_emit_hle.h"
 #include "vdac.h"
 #include <string.h>
+#ifdef XODK
+#include "xodk/platform.h"
+#else
 #include <hal/video.h>
 #include <pbkit/pbkit.h>
+#endif
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>

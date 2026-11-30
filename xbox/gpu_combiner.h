@@ -1,6 +1,8 @@
 /* Compile each RDP (A - B) * C + D cycle into two NV2A register stages.
  * Spare1 retains the signed difference, spare0 feeds the following cycle. */
+#ifndef XODK
 extern GLboolean pbgl_state_flush(void);
+#endif
 static unsigned nv_input(struct rdp_state *rdp, const int32_t *input) {
     if (input == &one_color) return 0x20;
     if (input == &rdp->combined_color.r) return 12;
@@ -21,6 +23,9 @@ static unsigned nv_inputs(unsigned a, unsigned b, unsigned c, unsigned d) {
 static unsigned nv_argb(struct color c) {
     return ((unsigned)c.a<<24)|((unsigned)c.r<<16)|((unsigned)c.g<<8)|(unsigned)c.b;
 }
+#ifdef XODK
+#include "xodk/combiner.h"
+#else
 static void nv_set_combiner(void) {
     struct rdp_state *r = &state[0];
     static uint32_t prev[5];
@@ -66,3 +71,4 @@ static void nv_set_combiner(void) {
         pb_end(p);
     }
 }
+#endif

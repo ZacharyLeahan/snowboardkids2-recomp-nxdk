@@ -1,11 +1,15 @@
 #include "profile.h"
 #include "pcm.h"
+#ifdef XODK
+#include "xodk/platform.h"
+#else
 #include <hal/xbox.h>
 #include <nxdk/mount.h>
 #include <SDL.h>
 #undef main
 #include <hal/video.h>
 #include <hal/debug.h>
+#endif
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 #include <stdio.h>
@@ -451,6 +455,22 @@ static void poll_pads(void) {
             pads[i] = NULL;
         }
     }
+#ifdef XODK
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    for (int i = 0; i < count; ++i) {
+        if (SDL_GetGamepadFromID(ids[i])) continue;
+        SDL_Gamepad *pad = SDL_OpenGamepad(ids[i]);
+        if (!pad) continue;
+        int port = SDL_GetGamepadPlayerIndex(pad);
+        if (port < 0 || port >= (int)COUNT(pads) || pads[port]) {
+            for (port = 0; port < (int)COUNT(pads) && pads[port]; ++port) {}
+        }
+        if (port < (int)COUNT(pads)) pads[port] = pad;
+        else SDL_CloseGamepad(pad);
+    }
+    SDL_free(ids);
+#else
     for (int dev = 0; dev < SDL_NumJoysticks(); ++dev) {
         SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(dev);
         if (!SDL_IsGameController(dev) || SDL_GameControllerFromInstanceID(id))
@@ -459,6 +479,7 @@ static void poll_pads(void) {
         if (port >= 0 && port < (int)COUNT(pads) && !pads[port])
             pads[port] = SDL_GameControllerOpen(dev);
     }
+#endif
 }
 HLE(osContInit) {
     poll_pads();
