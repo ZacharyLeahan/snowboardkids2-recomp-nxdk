@@ -242,6 +242,29 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/lib/recomp-theme ${CMAKE_BINARY_DIR}/recomp
 # Main executable
 add_executable(SnowboardKids2Recompiled)
 
+# Bundle only the Xbox executable. Each player supplies the cartridge data at export time.
+set(SK2_XBOX_XBE "" CACHE FILEPATH "XODK default.xbe to include in the desktop launcher")
+if(NOT SK2_XBOX_XBE AND EXISTS "${CMAKE_SOURCE_DIR}/build-xbox/xodk-game/xbox/default.xbe")
+    set(SK2_XBOX_XBE "${CMAKE_SOURCE_DIR}/build-xbox/xodk-game/xbox/default.xbe")
+endif()
+if(SK2_XBOX_XBE)
+    file(READ "${SK2_XBOX_XBE}" xbox_magic LIMIT 4 HEX)
+    if(NOT xbox_magic STREQUAL "58424548")
+        message(FATAL_ERROR "SK2_XBOX_XBE must point to an Xbox executable (XBEH)")
+    endif()
+    set(xbox_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    add_custom_command(
+        OUTPUT "${xbox_generated}/sk2_xbox_xbe.c" "${xbox_generated}/sk2_xbox_xbe.h"
+        COMMAND file_to_c "${SK2_XBOX_XBE}" sk2_xbox_xbe
+            "${xbox_generated}/sk2_xbox_xbe.c" "${xbox_generated}/sk2_xbox_xbe.h"
+        DEPENDS file_to_c "${SK2_XBOX_XBE}"
+        VERBATIM)
+    target_sources(SnowboardKids2Recompiled PRIVATE "${xbox_generated}/sk2_xbox_xbe.c"
+        xbox/launcher/export.cpp)
+    target_compile_definitions(SnowboardKids2Recompiled PRIVATE SK2_XBOX_EXPORT)
+    target_include_directories(SnowboardKids2Recompiled PRIVATE "${xbox_generated}" xbox/launcher)
+endif()
+
 set (SOURCES
     ${CMAKE_SOURCE_DIR}/src/main/main.cpp
     ${CMAKE_SOURCE_DIR}/src/main/sk2_launcher.cpp

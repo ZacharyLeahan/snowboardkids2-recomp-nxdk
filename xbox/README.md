@@ -20,6 +20,14 @@ For the nxdk build, the corresponding paths are `build-xbox/snowboardkids2.iso` 
 
 Cartridge saves use a 512-byte EEPROM file at `E:\UDATA\534B3202\game.eep`. Controller Pak and rumble peripherals are currently reported as absent.
 
+## Desktop launcher export
+
+Choose **Create Xbox game** in an Xbox-enabled desktop launcher. On first use, select your USA ROM. The launcher uses the same validation and byte-order conversion as **Select ROM**. If you already imported the game, it goes directly to the destination picker.
+
+Choose the parent folder for the export. Copy the resulting `Snowboard Kids 2` folder, including `default.xbe`, `snowboardkids2.z64` and `nv2a.on`, to your original Xbox. Launch `default.xbe` from the dashboard. A second export to the same destination asks you to choose another folder.
+
+To build this edition of the desktop launcher, build the XODK target below first, then configure and build the desktop project as usual. CMake detects `build-xbox/xodk-game/xbox/default.xbe` at configuration time. To use an XBE from another build directory, pass `-DSK2_XBOX_XBE="/absolute/path/to/default.xbe"` to the desktop CMake configure command. The launcher embeds only the XBE. Each player supplies their own ROM locally, and players do not need XODK installed.
+
 ## Build
 
 For XODK use the v0.1.1 SDK release, LLVM 21, Git, Python 3, CMake, Ninja and a host C++ compiler. On Linux set `XODK_DIR` to the unpacked SDK folder containing `xodk.mk`. The matching SDK source supplies the internal kernel and synchronization declarations used by the runtime. [XODK v0.1.1](https://github.com/kooscode/xodk/releases/tag/v0.1.1) From the repository root run the following commands with the path to your own big-endian USA ROM. The preparation script verifies its SHA-1 before generating any game code.

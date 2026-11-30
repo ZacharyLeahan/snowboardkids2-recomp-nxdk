@@ -1,5 +1,11 @@
 #include "sk2_launcher.h"
 
+#ifdef SK2_XBOX_EXPORT
+#include "export.h"
+#include "sk2_xbox_xbe.h"
+#include "nfd.h"
+#endif
+
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -226,15 +232,19 @@ void open_config_tab(std::string_view tab_id) {
     recompui::config::open();
 }
 
-void start_or_select_rom() {
-    if (rom_valid) {
-        recompui::update_game_mod_id(mod_game_id);
-        recomp::start_game(game_id, {});
-        recompui::hide_all_contexts();
-        return;
+void update_rom_status(bool valid) {
+    rom_valid = valid;
+    if (start_option != nullptr) {
+        // The file dialog can return after the launcher's UI context has closed.
+        auto context = recompui::get_launcher_context_id();
+        bool opened = context.open_if_not_already();
+        start_option->set_title(valid ? "Start game" : "Select ROM");
+        if (opened) context.close();
     }
+}
 
-    recompui::file::open_file_dialog([](bool success, const std::filesystem::path& path) {
+void select_launcher_rom(std::function<void()> on_selected = {}) {
+    recompui::file::open_file_dialog([on_selected](bool success, const std::filesystem::path& path) {
         if (!success) {
             return;
         }
@@ -242,16 +252,8 @@ void start_or_select_rom() {
         recomp::RomValidationError rom_error = recomp::select_rom(path, game_id);
         switch (rom_error) {
             case recomp::RomValidationError::Good:
-                rom_valid = true;
-                if (start_option != nullptr) {
-                    // The file dialog callback can run after the launcher's UI context has closed.
-                    recompui::ContextId context = recompui::get_launcher_context_id();
-                    bool opened = context.open_if_not_already();
-                    start_option->set_title("Start game");
-                    if (opened) {
-                        context.close();
-                    }
-                }
+                update_rom_status(true);
+                if (on_selected) on_selected();
                 break;
             case recomp::RomValidationError::FailedToOpen:
                 recompui::message_box("Failed to open ROM file.");
@@ -275,6 +277,57 @@ void start_or_select_rom() {
         }
     });
 }
+
+void start_or_select_rom() {
+    if (rom_valid) {
+        recompui::update_game_mod_id(mod_game_id);
+        recomp::start_game(game_id, {});
+        recompui::hide_all_contexts();
+        return;
+    }
+
+    select_launcher_rom();
+}
+
+#ifdef SK2_XBOX_EXPORT
+void export_xbox_game() {
+    if (!rom_valid) {
+        select_launcher_rom(export_xbox_game);
+        return;
+    }
+
+    auto pick_destination = [] {
+        nfdnchar_t* native_path = nullptr;
+        const auto result = NFD_PickFolderN(&native_path, nullptr);
+        if (result == NFD_CANCEL) return;
+        if (result != NFD_OKAY) {
+            recompui::message_box("Could not open the destination folder picker.");
+            return;
+        }
+        std::filesystem::path destination(native_path);
+        NFD_FreePathN(native_path);
+        if (!recomp::load_stored_rom(game_id)) {
+            update_rom_status(false);
+            recompui::message_box("Could not verify the saved ROM. Select the USA ROM again.");
+            return;
+        }
+        try {
+            const auto output = sk2::xbox::export_game(destination, sk2_xbox_xbe, recomp::get_rom());
+            const auto path = output.u8string();
+            const std::string message = "Xbox game created in " + std::string(path.begin(), path.end()) +
+                "\nCopy this folder to your Xbox and launch default.xbe.";
+            recompui::message_box(message.c_str());
+        } catch (const std::exception& error) {
+            recompui::message_box(error.what());
+        }
+    };
+#ifdef __APPLE__
+    recompui::file::apple::dispatch_on_ui_thread(pick_destination);
+#else
+    pick_destination();
+#endif
+}
+#endif
 
 void on_launcher_init(recompui::LauncherMenu* menu) {
     using namespace recompui;
@@ -355,6 +408,9 @@ void on_launcher_init(recompui::LauncherMenu* menu) {
                                                              start_or_select_rom, true);
     context.set_autofocus_element(start_option);
     initial_focus_pending = true;
+#ifdef SK2_XBOX_EXPORT
+    context.create_element<Sk2LauncherOption>(menu_container, "Create Xbox game", export_xbox_game, false);
+#endif
 
     context.create_element<Sk2LauncherOption>(
         menu_container, "Controls", []() { open_config_tab(recompui::config::controls::id); }, false);
