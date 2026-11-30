@@ -1,5 +1,12 @@
 #include "sk2_launcher.h"
 
+#ifdef SK2_XBOX_EXPORT
+#include "export.h"
+#include "sk2_xbox_xbe.h"
+#include "librecomp/mods.hpp"
+#include "nfd.h"
+#endif
+
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -26,11 +33,14 @@ namespace {
 
 class Sk2LauncherOption;
 Sk2LauncherOption* start_option = nullptr;
+#ifdef SK2_XBOX_EXPORT
+Sk2LauncherOption* xbox_option = nullptr;
+#endif
 
 class Sk2LauncherOption : public recompui::Element {
   public:
     Sk2LauncherOption(recompui::ResourceId rid, recompui::Element* parent, const std::string& title,
-                      std::function<void()> callback, bool primary)
+                      std::function<void()> callback, bool primary, bool compact_label = false)
         : Element(rid, parent,
                   recompui::Events(recompui::EventType::Click, recompui::EventType::Hover, recompui::EventType::Focus,
                                    recompui::EventType::Enable),
@@ -74,8 +84,8 @@ class Sk2LauncherOption : public recompui::Element {
         label->set_text_align(TextAlign::Center);
         label->set_font_family("Fredoka");
         label->set_font_weight(600);
-        label->set_font_size(36.0f);
-        label->set_letter_spacing(3.96f);
+        label->set_font_size(compact_label ? 32.0f : 36.0f);
+        label->set_letter_spacing(compact_label ? 1.5f : 3.96f);
         label->set_line_height(36.0f);
         label->set_color(primary ? Color{ 255, 255, 255, 255 } : Color{ 16, 129, 224, 255 });
     }
@@ -100,7 +110,7 @@ class Sk2LauncherOption : public recompui::Element {
                 break;
             case EventType::Hover:
                 hovered = std::get<EventHover>(e.variant).active;
-                if (hovered && !primary_option && start_option != nullptr) {
+                if (enabled && hovered && !primary_option && start_option != nullptr) {
                     start_option->release_initial_selection();
                 }
                 update_state();
@@ -157,7 +167,8 @@ class Sk2LauncherOption : public recompui::Element {
         inactive_board->set_opacity(active ? 0.0f : 1.0f);
         active_board->set_opacity(active ? 1.0f : 0.0f);
         label->set_color(active ? recompui::Color{ 255, 255, 255, 255 } : recompui::Color{ 16, 129, 224, 255 });
-        set_opacity(enabled ? 1.0f : 0.5f);
+        if (!enabled) label->set_color(recompui::Color{ 85, 85, 85, 255 });
+        set_opacity(enabled ? 1.0f : 0.65f);
 
         auto transform = Rml::MakeShared<Rml::Transform>();
         transform->AddPrimitive(Rml::Transforms::Scale2D(active ? 1.05f : 1.0f, active ? 1.05f : 1.0f));
@@ -226,14 +237,21 @@ void open_config_tab(std::string_view tab_id) {
     recompui::config::open();
 }
 
-void start_or_select_rom() {
-    if (rom_valid) {
-        recompui::update_game_mod_id(mod_game_id);
-        recomp::start_game(game_id, {});
-        recompui::hide_all_contexts();
-        return;
+void update_rom_status(bool valid) {
+    rom_valid = valid;
+    if (start_option != nullptr) {
+        // The file dialog can return after the launcher's UI context has closed.
+        auto context = recompui::get_launcher_context_id();
+        bool opened = context.open_if_not_already();
+        start_option->set_title(valid ? "Start game" : "Select ROM");
+#ifdef SK2_XBOX_EXPORT
+        if (xbox_option) xbox_option->set_enabled(valid);
+#endif
+        if (opened) context.close();
     }
+}
 
+void select_launcher_rom() {
     recompui::file::open_file_dialog([](bool success, const std::filesystem::path& path) {
         if (!success) {
             return;
@@ -242,16 +260,7 @@ void start_or_select_rom() {
         recomp::RomValidationError rom_error = recomp::select_rom(path, game_id);
         switch (rom_error) {
             case recomp::RomValidationError::Good:
-                rom_valid = true;
-                if (start_option != nullptr) {
-                    // The file dialog callback can run after the launcher's UI context has closed.
-                    recompui::ContextId context = recompui::get_launcher_context_id();
-                    bool opened = context.open_if_not_already();
-                    start_option->set_title("Start game");
-                    if (opened) {
-                        context.close();
-                    }
-                }
+                update_rom_status(true);
                 break;
             case recomp::RomValidationError::FailedToOpen:
                 recompui::message_box("Failed to open ROM file.");
@@ -275,6 +284,62 @@ void start_or_select_rom() {
         }
     });
 }
+
+void start_or_select_rom() {
+    if (rom_valid) {
+        recompui::update_game_mod_id(mod_game_id);
+        recomp::start_game(game_id, {});
+        recompui::hide_all_contexts();
+        return;
+    }
+
+    select_launcher_rom();
+}
+
+#ifdef SK2_XBOX_EXPORT
+void export_xbox_game() {
+    if (!rom_valid) {
+        return;
+    }
+
+    auto pick_destination = [] {
+        nfdnchar_t* native_path = nullptr;
+        const auto result = NFD_PickFolderN(&native_path, nullptr);
+        if (result == NFD_CANCEL) return;
+        if (result != NFD_OKAY) {
+            recompui::message_box("Could not open the destination folder picker.");
+            return;
+        }
+        std::filesystem::path destination(native_path);
+        NFD_FreePathN(native_path);
+        if (!recomp::load_stored_rom(game_id)) {
+            update_rom_status(false);
+            recompui::message_box("Could not verify the saved ROM. Select the USA ROM again.");
+            return;
+        }
+        try {
+            std::vector<std::string> enabled;
+            for (const auto& mod : recomp::mods::get_all_mod_details(mod_game_id)) {
+                if (recomp::mods::is_mod_enabled(mod.mod_id)) {
+                    enabled.push_back(mod.mod_id + "@" + mod.version.to_string());
+                }
+            }
+            const auto output = sk2::xbox::export_game(destination, sk2_xbox_xbe, recomp::get_rom(), enabled);
+            const auto path = output.u8string();
+            const std::string message = "Xbox game created in " + std::string(path.begin(), path.end()) +
+                "\nCopy this folder to your original Xbox and launch default.xbe.";
+            recompui::message_box(message.c_str());
+        } catch (const std::exception& error) {
+            recompui::message_box(error.what());
+        }
+    };
+#ifdef __APPLE__
+    recompui::file::apple::dispatch_on_ui_thread(pick_destination);
+#else
+    pick_destination();
+#endif
+}
+#endif
 
 void on_launcher_init(recompui::LauncherMenu* menu) {
     using namespace recompui;
@@ -355,6 +420,10 @@ void on_launcher_init(recompui::LauncherMenu* menu) {
                                                              start_or_select_rom, true);
     context.set_autofocus_element(start_option);
     initial_focus_pending = true;
+#ifdef SK2_XBOX_EXPORT
+    xbox_option = context.create_element<Sk2LauncherOption>(menu_container, "Export to original Xbox", export_xbox_game, false, true);
+    xbox_option->set_enabled(rom_valid);
+#endif
 
     context.create_element<Sk2LauncherOption>(
         menu_container, "Controls", []() { open_config_tab(recompui::config::controls::id); }, false);

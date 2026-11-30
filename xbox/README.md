@@ -20,19 +20,29 @@ For the nxdk build, the corresponding paths are `build-xbox/snowboardkids2.iso` 
 
 Cartridge saves use a 512-byte EEPROM file at `E:\UDATA\534B3202\game.eep`. Controller Pak and rumble peripherals are currently reported as absent.
 
+## Desktop launcher export
+
+Use **Select ROM** to import your USA ROM. Once the launcher validates it, **Start game** launches the desktop version and **Export to original Xbox** opens the export destination picker. Both options are available immediately if you already imported a valid ROM.
+
+Choose the parent folder for the export. Copy the resulting `Snowboard Kids 2` folder, including `default.xbe`, `snowboardkids2.z64` and `nv2a.on`, to your original Xbox. Launch `default.xbe` from the dashboard. A second export to the same destination asks you to choose another folder.
+
+In **Mods**, enable the bundled packages you want before exporting. Xbox supports Quick Start, Nepo Kids, Mod Template, Randomizer (all 1.0.0), and Time Trial (1.0.6). Choose either Randomizer or Time Trial for Story Mode. Both replace its course selection, and the launcher checks for this conflict. Randomizer uses a separate `randomizer.eep` in the title save directory. To play Time Trial, enter Speed Cross at the Snow Town clock tower. Copy the exported `mods.txt` alongside the executable. Omit it for the stock game.
+
+To build this edition of the desktop launcher, build the XODK target below first, then configure and build the desktop project as usual. CMake detects `build-xbox/xodk-game/xbox/default.xbe` at configuration time. To use an XBE from another build directory, pass `-DSK2_XBOX_XBE="/absolute/path/to/default.xbe"` to the desktop CMake configure command. The launcher embeds only the XBE. Each player supplies their own ROM locally, and players do not need XODK installed.
+
 ## Build
 
-For XODK use the v0.1.1 SDK release, LLVM 21, Git, Python 3, CMake, Ninja and a host C++ compiler. On Linux set `XODK_DIR` to the unpacked SDK folder containing `xodk.mk`. The matching SDK source supplies the internal kernel and synchronization declarations used by the runtime. [XODK v0.1.1](https://github.com/kooscode/xodk/releases/tag/v0.1.1) From the repository root run the following commands with the path to your own big-endian USA ROM. The preparation script verifies its SHA-1 before generating any game code.
+For XODK use the v0.1.1 SDK release, LLVM 21, Git, Python 3.11 or newer, CMake, Ninja and a host C++ compiler. On Linux set `XODK_DIR` to the unpacked SDK folder containing `xodk.mk`. The matching SDK source supplies the internal kernel and synchronization declarations used by the runtime. [XODK v0.1.1](https://github.com/kooscode/xodk/releases/tag/v0.1.1) From the repository root run the following commands with the path to your own big-endian USA ROM. The preparation script verifies its SHA-1 before generating any game code.
 
 ```sh
 git submodule update --init snowboardkids2-recomp-syms lib/N64ModernRuntime
 git -C lib/N64ModernRuntime submodule update --init --recursive N64Recomp
 cmake -S lib/N64ModernRuntime/N64Recomp -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-host --target N64RecompCLI -j8
+cmake --build build-host --target N64RecompCLI OfflineModRecomp -j8
 git clone --depth 1 --branch v0.1.1 --sparse https://github.com/kooscode/xodk.git build-xbox/xodk-source
 git -C build-xbox/xodk-source sparse-checkout set src/runtime
 python xbox/prepare_rdp.py --sdk xodk
-python xbox/prepare.py "/path/to/Snowboard Kids 2 (USA).z64" build-host/N64Recomp
+python xbox/prepare.py "/path/to/Snowboard Kids 2 (USA).z64" build-host/N64Recomp --mod-recompiler build-host/OfflineModRecomp
 make -f xbox/xodk/Makefile -j8 iso
 ```
 

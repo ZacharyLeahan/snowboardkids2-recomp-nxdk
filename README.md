@@ -1,5 +1,7 @@
 **Original Xbox port** · [Build with your own USA ROM and see the controller mapping](xbox/README.md)
 
+In an Xbox-enabled desktop launcher, use **Select ROM** to import your USA ROM. Once it is validated, choose **Export to original Xbox** and pick a destination. Copy the resulting **Snowboard Kids 2** folder to your console and launch `default.xbe`.
+
 On Sunny Mountain in xemu with sound on, the nxdk and XODK builds both ran at 30 FPS before interpolation. The XODK renderer now draws a frame between race updates. It displayed **55.21 FPS** over the opening 20 seconds and **59.72 FPS** over the next minute while gameplay continued at 30 updates per second. [Xbox measurements and hardware results](xbox/README.md#xodk-emulator-comparison)
 
 # Snowboard Kids 2: Recompiled

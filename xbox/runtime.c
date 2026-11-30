@@ -22,7 +22,13 @@
 
 #define HLE(name) void name##_recomp(uint8_t* rdram, recomp_context* ctx)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
-static uint8_t memory[8 * 1024 * 1024];
+enum { GAME_RAM_SIZE = 8 * 1024 * 1024 };
+#if __has_include("xbox_mods.h")
+#include "xbox_mods.h"
+#else
+#define XBOX_MOD_RAM_SIZE 0
+#endif
+static uint8_t memory[GAME_RAM_SIZE + XBOX_MOD_RAM_SIZE];
 enum { ROM_SIZE = 16 * 1024 * 1024 };
 static FILE* cartridge;
 static uint8_t *cached_rom;
@@ -80,6 +86,12 @@ void unavailable(const char* name) {
 }
 
 recomp_func_t* get_function(int32_t vram) {
+#if XBOX_MOD_RAM_SIZE
+    if ((uint32_t)vram >= 0x80800000u && (uint32_t)vram < 0x80800000u + XBOX_MOD_RAM_SIZE) {
+        recomp_func_t* callback = xbox_mod_function((uint32_t)vram);
+        if (callback) return callback;
+    }
+#endif
     for (unsigned i = 0; i < COUNT(section_table); ++i) {
         const SectionTableEntry* s = &section_table[i];
         uint32_t offset = (uint32_t) vram - s->ram_addr;
@@ -161,7 +173,7 @@ static void read_cartridge(uint32_t rom, uint32_t dest, unsigned size) {
 }
 static void dma(uint32_t rom, uint32_t ram, uint32_t size) {
     uint32_t dest = ram & 0x1fffffff;
-    if (dest > sizeof(memory) || size > sizeof(memory) - dest || rom > 0x1000000 || size > 0x1000000 - rom)
+    if (dest > GAME_RAM_SIZE || size > GAME_RAM_SIZE - dest || rom > 0x1000000 || size > 0x1000000 - rom)
         unavailable("invalid cartridge DMA");
     EnterCriticalSection(&lock);
     read_cartridge(rom, dest, size);
@@ -198,7 +210,7 @@ static DWORD WINAPI run_thread(void* ptr) {
 
 HLE(osInitialize) {
     MEM_W(0, 0xffffffff80000300ULL) = 1;
-    MEM_W(0, 0xffffffff80000318ULL) = sizeof(memory);
+    MEM_W(0, 0xffffffff80000318ULL) = GAME_RAM_SIZE;
 }
 HLE(osCreateThread) {
     for (unsigned i = 0; i < COUNT(threads); ++i) {
@@ -271,6 +283,9 @@ int main(void) {
     trace(cached_rom ? "cartridge cached\r\n" : "cartridge streaming\r\n");
     dma(0x1000, 0x80000400, 0x100000);
     trace("game entry\r\n");
+#if XBOX_MOD_RAM_SIZE
+    xbox_load_mods(memory);
+#endif
     recomp_entrypoint(memory, &boot);
     for (;;)
         Sleep(1000);
@@ -340,7 +355,7 @@ static int message_op(uint8_t* rdram, gpr queue, gpr msg, bool block, int direct
  * Complete its command list here so audio never waits behind triangle drawing. */
 void submitAudioTask(uint8_t *rdram, recomp_context *ctx) {
     uint32_t address = (uint32_t)ctx->r4 & 0x1fffffff;
-    if (address > sizeof(memory) - 72 || MEM_W(0, ctx->r4) != 2)
+    if (address > GAME_RAM_SIZE - 72 || MEM_W(0, ctx->r4) != 2)
         unavailable("invalid audio task");
     audio_task(rdram, (uint32_t *)(rdram + address));
     message_op(rdram, MEM_W(64, ctx->r4), MEM_W(68, ctx->r4), true, 1);
@@ -549,12 +564,12 @@ HLE(osSpTaskLoad) {
     sp_task = ctx->r4 & 0x1fffffff;
 }
 HLE(osSpTaskStartGo) {
-    if (sp_task > sizeof(memory) - 64)
+    if (sp_task > GAME_RAM_SIZE - 64)
         unavailable("invalid SP task");
     uint32_t* task = (uint32_t*) (memory + sp_task);
     if (task[0] == 1) {
         long long begin = profile_begin();
-        graphics_task(task, sizeof(memory) - sp_task);
+        graphics_task(task, GAME_RAM_SIZE - sp_task);
         profile_end(begin, 0);
         post_event(4);
         post_event(9);
@@ -599,7 +614,7 @@ HLE(osAiGetLength) {
 }
 HLE(osAiSetNextBuffer) {
     uint32_t address = ctx->r4 & 0x1fffffff, size = ctx->r5;
-    if (address > sizeof(memory) || size > sizeof(memory) - address || (size & 3)) {
+    if (address > GAME_RAM_SIZE || size > GAME_RAM_SIZE - address || (size & 3)) {
         static bool reported;
         if (!reported) {
             char msg[72];
@@ -628,9 +643,24 @@ HLE(osAiSetNextBuffer) {
 }
 
 #define SAVE_DIR "E:\\UDATA\\534B3202"
-#define SAVE_PATH SAVE_DIR "\\game.eep"
+typedef struct { const char *file, *backup, *temp; } SavePaths;
+static const SavePaths normal_save = {SAVE_DIR "\\game.eep", SAVE_DIR "\\game.bak", SAVE_DIR "\\game.tmp"};
+static const SavePaths* save_paths = &normal_save;
 static uint8_t eeprom[512];
 static bool save_loaded;
+#if XBOX_MOD_RAM_SIZE
+void xbox_randomizer_save(uint8_t* rdram, recomp_context* ctx) {
+    static const char name[] = "randomizer";
+    static const SavePaths random_save = {SAVE_DIR "\\randomizer.eep", SAVE_DIR "\\randomizer.bak", SAVE_DIR "\\randomizer.tmp"};
+    for (unsigned i = 0; i < sizeof(name); ++i)
+        if (MEM_BU(i, ctx->r4) != name[i]) unavailable("unknown Randomizer save");
+    if (save_paths != &random_save) {
+        save_paths = &random_save;
+        memset(eeprom, 0, sizeof(eeprom));
+        save_loaded = false;
+    }
+}
+#endif
 static void load_save(void) {
     if (save_loaded)
         return;
@@ -638,9 +668,9 @@ static void load_save(void) {
         nxMountDrive('E', "\\Device\\Harddisk0\\Partition1");
     CreateDirectoryA("E:\\UDATA", NULL);
     CreateDirectoryA(SAVE_DIR, NULL);
-    FILE* f = fopen(SAVE_PATH, "rb");
+    FILE* f = fopen(save_paths->file, "rb");
     if (!f)
-        f = fopen(SAVE_DIR "\\game.bak", "rb");
+        f = fopen(save_paths->backup, "rb");
     if (f) {
         if (fread(eeprom, 1, sizeof(eeprom), f) != sizeof(eeprom))
             unavailable("short EEPROM save");
@@ -665,7 +695,7 @@ static void eeprom_transfer(uint8_t* rdram, recomp_context* ctx, bool write, uns
     }
     ctx->r2 = 0;
     if (write) {
-        FILE* f = fopen(SAVE_DIR "\\game.tmp", "wb");
+        FILE* f = fopen(save_paths->temp, "wb");
         if (!f) {
             ctx->r2 = -1;
             return;
@@ -675,14 +705,14 @@ static void eeprom_transfer(uint8_t* rdram, recomp_context* ctx, bool write, uns
             ctx->r2 = -1;
             return;
         }
-        if (GetFileAttributesA(SAVE_PATH) != INVALID_FILE_ATTRIBUTES) {
-            DeleteFileA(SAVE_DIR "\\game.bak");
-            if (!MoveFileA(SAVE_PATH, SAVE_DIR "\\game.bak")) {
+        if (GetFileAttributesA(save_paths->file) != INVALID_FILE_ATTRIBUTES) {
+            DeleteFileA(save_paths->backup);
+            if (!MoveFileA(save_paths->file, save_paths->backup)) {
                 ctx->r2 = -1;
                 return;
             }
         }
-        if (!MoveFileA(SAVE_DIR "\\game.tmp", SAVE_PATH)) {
+        if (!MoveFileA(save_paths->temp, save_paths->file)) {
             ctx->r2 = -1;
         } else
             memcpy(eeprom, next, sizeof(next));
