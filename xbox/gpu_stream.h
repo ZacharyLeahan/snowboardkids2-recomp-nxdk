@@ -10,6 +10,11 @@ static unsigned nv_first, nv_count, nv_quad_count;
 static GLenum nv_mode;
 static bool nv_state_valid;
 
+#ifdef XODK
+static float nv_mid_xy[NV_STREAM_SIZE][4];
+static void record_draw(unsigned first, unsigned count);
+#endif
+
 static int nv_stream_init(void) {
 #ifdef XODK
     nv_stream = malloc(sizeof(*nv_stream) * NV_STREAM_SIZE);
@@ -34,6 +39,10 @@ static void nv_flush(void) {
     p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
     pb_end(p);
 #endif
+#ifdef XODK
+    record_draw(nv_first,nv_count-nv_first);
+    glVertexPointer(4, GL_FLOAT, 0, nv_mid_xy);
+#endif
     glDrawArrays(GL_TRIANGLES,nv_first,nv_count-nv_first);
     nv_first = nv_count;
 }
@@ -54,6 +63,9 @@ static void nv_uv(float s, float t) { nv_current.uv[0]=s; nv_current.uv[1]=t; }
 static void nv_vertex(float x, float y, float z, float w) {
     nv_current.position[0]=x; nv_current.position[1]=y;
     nv_current.position[2]=z; nv_current.position[3]=w;
+#ifdef XODK
+    unsigned first = nv_count;
+#endif
     if (nv_mode == GL_TRIANGLES) {
         nv_stream[nv_count++] = nv_current;
     } else {
@@ -64,4 +76,8 @@ static void nv_vertex(float x, float y, float z, float w) {
                 nv_stream[nv_count++] = nv_quad[indices[i]];
         }
     }
+#ifdef XODK
+    for (unsigned i = first; i < nv_count; ++i)
+        memcpy(nv_mid_xy[i],nv_stream[i].position,sizeof(nv_mid_xy[i]));
+#endif
 }

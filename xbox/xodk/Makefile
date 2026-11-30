@@ -22,3 +22,7 @@ $(XBOX_DIR)/nv2a.on:
 	@mkdir -p $(@D)
 	touch $@
 all $(ISO): $(XBOX_DIR)/snowboardkids2.z64 $(XBOX_DIR)/nv2a.on
+
+
+# Keep the renderer dependencies usable with Windows-hosted clang as well.
+$(call xodk_objects,$(RDP)/n64video.c): $(wildcard xbox/gpu_*.h xbox/xodk/*.h)

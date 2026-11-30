@@ -10,6 +10,9 @@
 #include <GL/glext.h>
 #include "gpu_vertices.h"
 #include "profile.h"
+#ifdef XODK
+#include "xodk/motion.h"
+#endif
 #include "gpu_stream.h"
 #include "gpu_combiner.h"
 
@@ -38,13 +41,20 @@ static unsigned nv_texture_bytes;
  * still receives every original coefficient for offscreen targets. */
 struct nv_triangle {
     uint32_t header[8];
-    struct nv_vertex { float x,y,z,w,s,t; uint8_t color[4]; } vertex[3];
+    struct nv_vertex { float x,y,z,w,s,t;
+#ifdef XODK
+        float mid_dx, mid_dy;
+#endif
+        uint8_t color[4]; } vertex[3];
 };
 static struct nv_triangle nv_triangles[1024];
 static unsigned nv_next;
 static unsigned nv_frames, nv_primitives;
 
 static void nv_convert_vertex(struct nv_vertex *out, const BridgeVertex *v) {
+#ifdef XODK
+    midpoint_offset(v, &out->mid_dx, &out->mid_dy);
+#endif
     out->x = v->scr_x / 65536.f;
     out->y = v->scr_y / 65536.f;
     out->z = v->scr_z / 65536.f;
@@ -120,12 +130,16 @@ int gpu_start(void) {
     return 1;
 }
 
+#ifdef XODK
+static void nv_flag(GLenum cap,int enabled);
+#include "xodk/frame_replay.h"
+#endif
 void gpu_present(unsigned address) {
     if (nv_drawn && nv_draw_address == address) {
         nv_flush();
         long long begin = profile_begin();
 #ifdef XODK
-        xodk_gl_swap_buffers();
+        present_interpolated();
 #else
         pbgl_swap_buffers();
         nv_target();
@@ -144,11 +158,22 @@ static bool nv_display(const struct rdp_state *rdp) {
     return rdp->fb_width == 320 && (rdp->fb_address == 0x38f800 ||
         rdp->fb_address == 0x3b5000 || rdp->fb_address == 0x3da800);
 }
-static unsigned nv_dimension(int last, int first, int mask) {
-    unsigned wanted = mask ? 1u << mask : last >= first ? (unsigned)(last-first)/4 + 1 : 1;
+static unsigned nv_dimension(unsigned extent, int mask, bool clamp) {
+    unsigned wanted = clamp ? extent : 1u << mask;
     unsigned n = 1;
     while (n < wanted && n < 256) n *= 2;
     return n;
+}
+/* The RDP clamps to the tile extent before wrapping the TMEM address.
+ * A 128-texel tree strip can contain four repetitions of a 32-texel tile. */
+static unsigned nv_source_texel(unsigned v, unsigned limit, unsigned mask, bool mirror, bool clamp) {
+    if (clamp && v > limit) v = limit;
+    if (mask) {
+        unsigned period = 1u << mask;
+        if (mirror && (v & period)) v = ~v;
+        v &= period-1;
+    }
+    return v;
 }
 static struct nv_texture *nv_texture(unsigned tile_id) {
     struct rdp_state *rdp = &state[0];
@@ -188,8 +213,8 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     long long begin = profile_begin();
     nv_flush();
     nv_state_valid = false;
-    unsigned width = nv_dimension(tile->sh, tile->sl, tile->mask_s);
-    unsigned height = nv_dimension(tile->th, tile->tl, tile->mask_t);
+    unsigned width = nv_dimension(tile->f.clampdiffs+1,tile->mask_s,tile->f.clampens);
+    unsigned height = nv_dimension(tile->f.clampdifft+1,tile->mask_t,tile->f.clampent);
     unsigned bytes = (width * height * 4 + 4095) & ~4095u;
     bool waited = false;
     while (entry->id || nv_texture_bytes + bytes > NV_TEXTURE_BUDGET) {
@@ -204,7 +229,12 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
             glFinish();
             waited = true;
         }
+#ifdef XODK
+        if (entry->frame == nv_frames) retire_texture(entry->id);
+        else glDeleteTextures(1,&entry->id);
+#else
         glDeleteTextures(1, &entry->id);
+#endif
         nv_texture_bytes -= entry->bytes;
         entry->id = entry->used = 0;
     }
@@ -219,10 +249,12 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     entry->frame = nv_frames;
     entry->used = ++nv_clock;
     for (unsigned y = 0; y < entry->height; ++y) {
+        unsigned t = nv_source_texel(y,tile->f.clampdifft,tile->mask_t,tile->mt,tile->f.clampent);
         for (unsigned x = 0; x < entry->width; ++x) {
+            unsigned s = nv_source_texel(x,tile->f.clampdiffs,tile->mask_s,tile->ms,tile->f.clampens);
             struct color c, c1, c2, c3;
-            if (use_palette) fetch_texel_entlut_quadro_nearest(0,&c,&c1,&c2,&c3,x,y,tile_id,0,0);
-            else fetch_texel(0,&c,x,y,tile_id);
+            if (use_palette) fetch_texel_entlut_quadro_nearest(0,&c,&c1,&c2,&c3,s,t,tile_id,0,0);
+            else fetch_texel(0,&c,s,t,tile_id);
             uint8_t *pixel = nv_pixels + 4*(y*entry->width+x);
             pixel[0] = c.r; pixel[1] = c.g; pixel[2] = c.b; pixel[3] = c.a;
         }
@@ -231,8 +263,8 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     glBindTexture(GL_TEXTURE_2D, entry->id);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tile->cs ? GL_CLAMP_TO_EDGE : tile->ms ? GL_MIRRORED_REPEAT : GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tile->ct ? GL_CLAMP_TO_EDGE : tile->mt ? GL_MIRRORED_REPEAT : GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tile->f.clampens ? GL_CLAMP_TO_EDGE : tile->ms ? GL_MIRRORED_REPEAT : GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tile->f.clampent ? GL_CLAMP_TO_EDGE : tile->mt ? GL_MIRRORED_REPEAT : GL_REPEAT);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entry->width, entry->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nv_pixels);
     nv_recent[tile_id] = entry;
     profile_texture(begin, width * height);
@@ -256,6 +288,9 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     if (nv_state_valid && !__builtin_memcmp(previous,key,sizeof(key))) return tex;
     nv_flush();
     __builtin_memcpy(previous,key,sizeof(key));
+#ifdef XODK
+    memcpy(active_key,key,sizeof(active_key));
+#endif
     nv_state_valid = true;
     if (tex) glBindTexture(GL_TEXTURE_2D,tex->id);
     /* GL writes depth only while the depth test is enabled. */
@@ -289,6 +324,9 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
         nv_flush();
         nv_state_valid = false;
         glEnable(GL_SCISSOR_TEST);
+#ifdef XODK
+        record_depth_clear(x0*2,480-y1*2,(x1-x0)*2,(y1-y0)*2);
+#endif
         glScissor(x0*2,480-y1*2,(x1-x0)*2,(y1-y0)*2);
         glDepthMask(GL_TRUE);
         glClearDepth(1);
@@ -334,6 +372,11 @@ static void nv_draw_triangle(const struct nv_vertex vertices[3], unsigned op, co
         if (z < -1.f) z = -1.f;
         if (z > 1.f) z = 1.f;
         nv_vertex(v->x*q,v->y*q,z*q,q);
+#ifdef XODK
+        nv_mid_xy[nv_count-1][0] += v->mid_dx*q;
+        nv_mid_xy[nv_count-1][1] += v->mid_dy*q;
+        if (v->mid_dx || v->mid_dy) ++midpoint_vertices;
+#endif
     }
 }
 

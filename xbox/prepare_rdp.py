@@ -57,6 +57,8 @@ static void xbox_triangle_fifo(GSPState *s, RdpFifo *f, int a, int b, int c, int
                 gpu_save_triangle(cmd + total, bv);
                 total += nc;
             }"""),
+    ("rdp_emit_frontend.c", "        vt->flat2d = 0;\n    }\n    if (s->viewport.f3d_tri_rev",
+     "        vt->flat2d = 0;\n#ifdef XODK\n        gpu_track_vertex(base, vt->scr_x, vt->scr_y, vt->scr_z, vt->cw);\n#endif\n    }\n    if (s->viewport.f3d_tri_rev"),
     ("n64video/rdp.c", '#include "rdp/rasterizer.c"', '#include "gpu_rdp.h"\n#include "rdp/rasterizer.c"'),
     ("n64video/rdp/rasterizer.c", "    dzdy = ewdata[43];", """    dzdy = ewdata[43];
     if (gpu_triangle(wid, ewdata, (float[]){r,g,b,a,s,t,w,z},
