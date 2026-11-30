@@ -10,7 +10,7 @@ OUT = ROOT / "build-xbox"
 SOURCE = ROOT / "lib/N64ModernRuntime/N64Recomp/include/recomp.h"
 
 
-def prepare(rom, recompiler):
+def prepare(rom, recompiler, mod_compiler=None):
     if hashlib.sha1(rom.read_bytes()).hexdigest() != "5ce896fd64276948bc2b8cccd8cd51c25a9f32aa":
         raise ValueError("Snowboard Kids 2 USA big-endian ROM required")
     OUT.mkdir(exist_ok=True)
@@ -62,10 +62,18 @@ def prepare(rom, recompiler):
     (gen / "missing.c").write_text('#include "funcs.h"\nextern void unavailable(const char*);\n' +
         ''.join(f'void {name}(uint8_t* ram, recomp_context* ctx) {{ unavailable("{name}"); }}\n' for name in missing))
 
+    if mod_compiler:
+        from prepare_mods import prepare_mods
+        prepare_mods(ROOT, gen, mod_compiler.resolve())
+    else:
+        for filename in ("xbox_mods.c", "xbox_mods.h"):
+            (gen / filename).unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("rom", type=Path)
     parser.add_argument("recompiler", type=Path)
+    parser.add_argument("--mod-recompiler", type=Path, help="OfflineModRecomp executable for bundled mod support")
     args = parser.parse_args()
-    prepare(args.rom, args.recompiler)
+    prepare(args.rom, args.recompiler, args.mod_recompiler)

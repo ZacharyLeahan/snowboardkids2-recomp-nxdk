@@ -22,7 +22,13 @@
 
 #define HLE(name) void name##_recomp(uint8_t* rdram, recomp_context* ctx)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
-static uint8_t memory[8 * 1024 * 1024];
+enum { GAME_RAM_SIZE = 8 * 1024 * 1024 };
+#if __has_include("xbox_mods.h")
+#include "xbox_mods.h"
+#else
+#define XBOX_MOD_RAM_SIZE 0
+#endif
+static uint8_t memory[GAME_RAM_SIZE + XBOX_MOD_RAM_SIZE];
 enum { ROM_SIZE = 16 * 1024 * 1024 };
 static FILE* cartridge;
 static uint8_t *cached_rom;
@@ -161,7 +167,7 @@ static void read_cartridge(uint32_t rom, uint32_t dest, unsigned size) {
 }
 static void dma(uint32_t rom, uint32_t ram, uint32_t size) {
     uint32_t dest = ram & 0x1fffffff;
-    if (dest > sizeof(memory) || size > sizeof(memory) - dest || rom > 0x1000000 || size > 0x1000000 - rom)
+    if (dest > GAME_RAM_SIZE || size > GAME_RAM_SIZE - dest || rom > 0x1000000 || size > 0x1000000 - rom)
         unavailable("invalid cartridge DMA");
     EnterCriticalSection(&lock);
     read_cartridge(rom, dest, size);
@@ -198,7 +204,7 @@ static DWORD WINAPI run_thread(void* ptr) {
 
 HLE(osInitialize) {
     MEM_W(0, 0xffffffff80000300ULL) = 1;
-    MEM_W(0, 0xffffffff80000318ULL) = sizeof(memory);
+    MEM_W(0, 0xffffffff80000318ULL) = GAME_RAM_SIZE;
 }
 HLE(osCreateThread) {
     for (unsigned i = 0; i < COUNT(threads); ++i) {
@@ -271,6 +277,9 @@ int main(void) {
     trace(cached_rom ? "cartridge cached\r\n" : "cartridge streaming\r\n");
     dma(0x1000, 0x80000400, 0x100000);
     trace("game entry\r\n");
+#if XBOX_MOD_RAM_SIZE
+    xbox_load_mods(memory);
+#endif
     recomp_entrypoint(memory, &boot);
     for (;;)
         Sleep(1000);
@@ -340,7 +349,7 @@ static int message_op(uint8_t* rdram, gpr queue, gpr msg, bool block, int direct
  * Complete its command list here so audio never waits behind triangle drawing. */
 void submitAudioTask(uint8_t *rdram, recomp_context *ctx) {
     uint32_t address = (uint32_t)ctx->r4 & 0x1fffffff;
-    if (address > sizeof(memory) - 72 || MEM_W(0, ctx->r4) != 2)
+    if (address > GAME_RAM_SIZE - 72 || MEM_W(0, ctx->r4) != 2)
         unavailable("invalid audio task");
     audio_task(rdram, (uint32_t *)(rdram + address));
     message_op(rdram, MEM_W(64, ctx->r4), MEM_W(68, ctx->r4), true, 1);
@@ -549,12 +558,12 @@ HLE(osSpTaskLoad) {
     sp_task = ctx->r4 & 0x1fffffff;
 }
 HLE(osSpTaskStartGo) {
-    if (sp_task > sizeof(memory) - 64)
+    if (sp_task > GAME_RAM_SIZE - 64)
         unavailable("invalid SP task");
     uint32_t* task = (uint32_t*) (memory + sp_task);
     if (task[0] == 1) {
         long long begin = profile_begin();
-        graphics_task(task, sizeof(memory) - sp_task);
+        graphics_task(task, GAME_RAM_SIZE - sp_task);
         profile_end(begin, 0);
         post_event(4);
         post_event(9);
@@ -599,7 +608,7 @@ HLE(osAiGetLength) {
 }
 HLE(osAiSetNextBuffer) {
     uint32_t address = ctx->r4 & 0x1fffffff, size = ctx->r5;
-    if (address > sizeof(memory) || size > sizeof(memory) - address || (size & 3)) {
+    if (address > GAME_RAM_SIZE || size > GAME_RAM_SIZE - address || (size & 3)) {
         static bool reported;
         if (!reported) {
             char msg[72];

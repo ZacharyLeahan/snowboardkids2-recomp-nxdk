@@ -7,7 +7,7 @@ GEN := build-xbox/generated
 RDP := build-xbox/rdp
 AUDIO := build-xbox/parallel-n64/mupen64plus-rsp-hle/src
 XODK_SOURCES := xbox/runtime.c xbox/profile.c xbox/graphics.c xbox/audio_task.c xbox/xodk/pcm.c \
-    $(wildcard $(GEN)/funcs_*.c) $(GEN)/missing.c $(RDP)/n64video.c $(wildcard $(RDP)/rdp_emit*.c) \
+    $(wildcard $(GEN)/funcs_*.c) $(GEN)/missing.c $(wildcard $(GEN)/xbox_mods.c) $(RDP)/n64video.c $(wildcard $(RDP)/rdp_emit*.c) \
     $(addprefix $(AUDIO)/,alist_audio.c alist.c audio.c resample_hq.c hle_memory.c)
 XODK_CFLAGS_EXTRA := -std=gnu2x -DNDEBUG -Ixbox -Ixbox/xodk/include -I$(GEN) -I$(RDP) -I$(AUDIO) \
     -Ilib/N64ModernRuntime/librecomp/include -fms-extensions \
@@ -26,3 +26,4 @@ all $(ISO): $(XBOX_DIR)/snowboardkids2.z64 $(XBOX_DIR)/nv2a.on
 
 # Keep the renderer dependencies usable with Windows-hosted clang as well.
 $(call xodk_objects,$(RDP)/n64video.c): $(wildcard xbox/gpu_*.h xbox/xodk/*.h)
+$(call xodk_objects,xbox/runtime.c): $(GEN)/recomp.h $(wildcard $(GEN)/xbox_mods.h)
