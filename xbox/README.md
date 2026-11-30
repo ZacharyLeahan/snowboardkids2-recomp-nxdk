@@ -44,6 +44,8 @@ Before interpolation, in 64 MiB xemu 0.8.139, XODK v0.1.1 and the nxdk depth-cor
 
 The main game queue receives one message every two video retraces. XODK keeps the original input, physics and audio timing and draws a midpoint between consecutive projected vertex positions. Vertices with an ambiguous match or a large jump use their current position. When the final graphics task completes, the renderer can show the midpoint and draw the original frame before its scheduled VI swap.
 
+The port computes the intermediate geometry. XODK can queue a finished frame and let the CPU prepare the next one while the queue has room. The pbGL version used by the nxdk build waits for the GPU to become idle on each swap. Underneath pbGL, nxdk's `pb_finished()` can queue a display flip. An interpolated nxdk build using that path has yet to be benchmarked.
+
 On build `3fb1452`, Sunny Mountain showed 1,105 frames in the opening 20.015 seconds (55.21 FPS) and 3,583 over the following 60.00 seconds (59.72 FPS). The XODK vblank handler increments its frames-shown counter when the display flips to a queued buffer. The guest race-update counter advanced 601 and 1,801 times respectively. Neither window overflowed the replay buffers. Windows speaker loopback captured 59.75 seconds of 48 kHz stereo during the longer window, with active signal in every second. These are live race samples from xemu 0.8.139 with 64 MiB and OXOS 0.4.14. The opening grid still drops below 60 FPS.
 
 The tree-line streak came from a 128-texel strip with a 32-texel wrap period. The NV2A texture upload now repeats the source within the clamp extent, preserving the trees across the full strip.
