@@ -31,37 +31,42 @@ static void nv_set_combiner(void) {
     static uint32_t previous[5];
     static bool configured;
     if (configured && !memcmp(key, previous, sizeof(key))) return;
-    memcpy(previous, key, sizeof(key));
-    configured = true;
-    glEnable(GL_REGISTER_COMBINERS_NV);
-    unsigned stages = 0;
-    if (key[2] >= CYCLE_TYPE_COPY) {
-        unsigned src = key[2] == CYCLE_TYPE_COPY ? 8 : 4;
-        combiner_stage(0, GL_RGB, nv_inputs(src,0x20,0,0), GL_SPARE0_NV);
-        combiner_stage(0, GL_ALPHA, nv_inputs(src|16,0x30,0,0), GL_SPARE0_NV);
-        stages = 1;
-    } else {
-        for (unsigned i = key[2] == CYCLE_TYPE_2 ? 0 : 1; i < 2; ++i) {
-            for (unsigned alpha = 0; alpha < 2; ++alpha) {
-                unsigned a = nv_input(r,alpha?r->combiner_alphasub_a[i]:r->combiner_rgbsub_a_r[i]);
-                unsigned b = nv_input(r,alpha?r->combiner_alphasub_b[i]:r->combiner_rgbsub_b_r[i]);
-                unsigned c = nv_input(r,alpha?r->combiner_alphamul[i]:r->combiner_rgbmul_r[i]);
-                unsigned d = nv_input(r,alpha?r->combiner_alphaadd[i]:r->combiner_rgbadd_r[i]);
-                unsigned one = alpha ? 0x30 : 0x20;
-                GLenum portion = alpha ? GL_ALPHA : GL_RGB;
-                combiner_stage(stages, portion, nv_inputs(a,one,(b & 32)?0x40:(b|0xe0),one), GL_SPARE1_NV);
-                combiner_stage(stages+1, portion, nv_inputs(0xcd|(alpha?16:0),c,d,one), GL_SPARE0_NV);
-            }
-            stages += 2;
-        }
+    if (!configured) {
+        glEnable(GL_REGISTER_COMBINERS_NV);
+        for (unsigned i = 0; i < 7; ++i)
+            glFinalCombinerInputNV(GL_VARIABLE_A_NV+i,(i==3 || i==6) ? GL_SPARE0_NV : GL_ZERO,
+                                   GL_UNSIGNED_IDENTITY_NV,i==6 ? GL_ALPHA : GL_RGB);
     }
-    glCombinerParameteriNV(GL_NUM_GENERAL_COMBINERS_NV, stages);
+    if (!configured || memcmp(key, previous, 3*sizeof(*key))) {
+        unsigned stages = 0;
+        if (key[2] >= CYCLE_TYPE_COPY) {
+            unsigned src = key[2] == CYCLE_TYPE_COPY ? 8 : 4;
+            combiner_stage(0, GL_RGB, nv_inputs(src,0x20,0,0), GL_SPARE0_NV);
+            combiner_stage(0, GL_ALPHA, nv_inputs(src|16,0x30,0,0), GL_SPARE0_NV);
+            stages = 1;
+        } else {
+            for (unsigned i = key[2] == CYCLE_TYPE_2 ? 0 : 1; i < 2; ++i) {
+                for (unsigned alpha = 0; alpha < 2; ++alpha) {
+                    unsigned a = nv_input(r,alpha?r->combiner_alphasub_a[i]:r->combiner_rgbsub_a_r[i]);
+                    unsigned b = nv_input(r,alpha?r->combiner_alphasub_b[i]:r->combiner_rgbsub_b_r[i]);
+                    unsigned c = nv_input(r,alpha?r->combiner_alphamul[i]:r->combiner_rgbmul_r[i]);
+                    unsigned d = nv_input(r,alpha?r->combiner_alphaadd[i]:r->combiner_rgbadd_r[i]);
+                    unsigned one = alpha ? 0x30 : 0x20;
+                    GLenum portion = alpha ? GL_ALPHA : GL_RGB;
+                    combiner_stage(stages, portion, nv_inputs(a,one,(b & 32)?0x40:(b|0xe0),one), GL_SPARE1_NV);
+                    combiner_stage(stages+1, portion, nv_inputs(0xcd|(alpha?16:0),c,d,one), GL_SPARE0_NV);
+                }
+                stages += 2;
+            }
+        }
+        glCombinerParameteriNV(GL_NUM_GENERAL_COMBINERS_NV, stages);
+    }
     for (unsigned i = 0; i < 2; ++i) {
+        if (configured && previous[3+i] == key[3+i]) continue;
         struct color c = i ? r->env_color : r->prim_color;
         GLfloat value[] = {c.r/255.f,c.g/255.f,c.b/255.f,c.a/255.f};
         glCombinerParameterfvNV(GL_CONSTANT_COLOR0_NV+i, value);
     }
-    for (unsigned i = 0; i < 7; ++i)
-        glFinalCombinerInputNV(GL_VARIABLE_A_NV+i,(i==3 || i==6) ? GL_SPARE0_NV : GL_ZERO,
-                               GL_UNSIGNED_IDENTITY_NV,i==6 ? GL_ALPHA : GL_RGB);
+    memcpy(previous, key, sizeof(key));
+    configured = true;
 }

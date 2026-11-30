@@ -216,7 +216,9 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
     unsigned width = nv_dimension(tile->f.clampdiffs+1,tile->mask_s,tile->f.clampens);
     unsigned height = nv_dimension(tile->f.clampdifft+1,tile->mask_t,tile->f.clampent);
     unsigned bytes = (width * height * 4 + 4095) & ~4095u;
+#ifndef XODK
     bool waited = false;
+#endif
     while (entry->id || nv_texture_bytes + bytes > NV_TEXTURE_BUDGET) {
         if (!entry->id) {
             for (unsigned i = 0; i < sizeof(nv_cache)/sizeof(*nv_cache); ++i) {
@@ -224,15 +226,15 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
                 if (item->id && (!entry->id || item->used < entry->used)) entry = item;
             }
         }
+#ifdef XODK
+        if (entry->frame == nv_frames) retire_texture(entry->id);
+        else glDeleteTextures(1,&entry->id);
+#else
         /* pbGL already waited for preceding frames when it swapped targets. */
         if (!waited && entry->frame == nv_frames) {
             glFinish();
             waited = true;
         }
-#ifdef XODK
-        if (entry->frame == nv_frames) retire_texture(entry->id);
-        else glDeleteTextures(1,&entry->id);
-#else
         glDeleteTextures(1, &entry->id);
 #endif
         nv_texture_bytes -= entry->bytes;
@@ -287,11 +289,11 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     static uint32_t previous[sizeof(key)/sizeof(*key)];
     if (nv_state_valid && !__builtin_memcmp(previous,key,sizeof(key))) return tex;
     nv_flush();
-    __builtin_memcpy(previous,key,sizeof(key));
 #ifdef XODK
+    if (!nv_state_valid) glEnable(GL_SCISSOR_TEST);
+    apply_draw_state(key, nv_state_valid ? previous : NULL);
     memcpy(active_key,key,sizeof(active_key));
-#endif
-    nv_state_valid = true;
+#else
     if (tex) glBindTexture(GL_TEXTURE_2D,tex->id);
     /* GL writes depth only while the depth test is enabled. */
     nv_flag(GL_DEPTH_TEST, flags & 3);
@@ -303,6 +305,9 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
     glEnable(GL_SCISSOR_TEST);
     glScissor(rdp->clip.xh/2, 480-rdp->clip.yl/2, (rdp->clip.xl-rdp->clip.xh)/2,
               (rdp->clip.yl-rdp->clip.yh)/2);
+#endif
+    __builtin_memcpy(previous,key,sizeof(key));
+    nv_state_valid = true;
     nv_set_combiner();
     return tex;
 }

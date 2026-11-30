@@ -42,7 +42,28 @@ static struct color unpack_color(uint32_t c) {
     return (struct color){.r=(c>>16)&255,.g=(c>>8)&255,.b=c&255,.a=c>>24};
 }
 
+/* Texture uploads and depth clears invalidate this cache before the next draw. */
+static void apply_draw_state(const uint32_t *key, const uint32_t *last) {
+    unsigned flags = key[0];
+    unsigned changed = last ? flags ^ last[0] : ~0u;
+    if (!last || key[1] != last[1]) {
+        nv_flag(GL_TEXTURE_2D, key[1] != 0);
+        if (key[1]) glBindTexture(GL_TEXTURE_2D, key[1]);
+    }
+    if (changed & 3) nv_flag(GL_DEPTH_TEST, flags & 3);
+    if (changed & 1) glDepthFunc(flags & 1 ? GL_LEQUAL : GL_ALWAYS);
+    if (changed & 2) glDepthMask((flags & 2) != 0);
+    if (changed & 4) nv_flag(GL_BLEND, flags & 4);
+    if (changed & 8) nv_flag(GL_ALPHA_TEST, flags & 8);
+    if (!last || key[7] != last[7] || key[8] != last[8]) {
+        int x = key[7] >> 16, y = key[8] >> 16;
+        int right = key[7] & 65535, bottom = key[8] & 65535;
+        glScissor(x/2, 480-bottom/2, (right-x)/2, (bottom-y)/2);
+    }
+}
+
 static void replay_frame(void) {
+    const uint32_t *previous = NULL;
     struct rdp_state *r = &state[0];
     const uint32_t combine[] = {r->combine_raw0,r->combine_raw1};
     unsigned cycle = r->other_modes.cycle_type;
@@ -53,6 +74,7 @@ static void replay_frame(void) {
     for (unsigned i=0; i<command_count; ++i) {
         const struct replay_command *draw = &commands[i];
         if (!draw->count) {
+            previous = NULL;
             const int *rect = draw->clear_rect;
             glScissor(rect[0],rect[1],rect[2],rect[3]);
             glDepthMask(GL_TRUE);
@@ -61,16 +83,8 @@ static void replay_frame(void) {
             continue;
         }
         const uint32_t *key = draw->key;
-        unsigned flags = key[0];
-        nv_flag(GL_TEXTURE_2D,key[1]!=0);
-        if (key[1]) glBindTexture(GL_TEXTURE_2D,key[1]);
-        nv_flag(GL_DEPTH_TEST,flags&3);
-        glDepthFunc(flags&1 ? GL_LEQUAL : GL_ALWAYS);
-        glDepthMask((flags&2)!=0);
-        nv_flag(GL_BLEND,flags&4);
-        nv_flag(GL_ALPHA_TEST,flags&8);
-        int x = key[7]>>16, y = key[8]>>16, right = key[7]&65535, bottom = key[8]&65535;
-        glScissor(x/2,480-bottom/2,(right-x)/2,(bottom-y)/2);
+        apply_draw_state(key, previous);
+        previous = key;
         if (r->combine_raw0!=key[2] || r->combine_raw1!=key[3]) rdp_set_combine(0,key+2);
         r->other_modes.cycle_type=key[4]; r->prim_color=unpack_color(key[5]); r->env_color=unpack_color(key[6]);
         nv_set_combiner();

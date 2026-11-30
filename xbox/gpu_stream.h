@@ -49,7 +49,9 @@ static void nv_flush(void) {
 static void nv_begin(GLenum mode) {
     if (nv_count + 6 > NV_STREAM_SIZE) {
         nv_flush();
+#ifndef XODK
         glFinish();
+#endif
         nv_first = nv_count = 0;
     }
     nv_mode = mode;
