@@ -17,8 +17,12 @@ fs::path sk2::xbox::export_game(const fs::path& parent, std::span<const char> xb
                                std::span<const uint8_t> rom, std::span<const std::string> mods) {
     std::string manifest;
     std::string unsupported;
+    bool randomizer = false;
+    bool time_trial = false;
     std::string_view executable(xbe.data(), xbe.size());
     for (const auto& mod : mods) {
+        randomizer |= mod.starts_with("snowboardkids2_randomizer@");
+        time_trial |= mod.starts_with("snowboardkids2_time_trial@");
         std::string marker = "SK2MOD:" + mod;
         marker.push_back('\0');
         if (executable.find(marker) == std::string_view::npos) {
@@ -28,6 +32,9 @@ fs::path sk2::xbox::export_game(const fs::path& parent, std::span<const char> xb
     }
     if (!unsupported.empty()) {
         throw std::runtime_error("Disable these mods to export with this Xbox executable:" + unsupported);
+    }
+    if (randomizer && time_trial) {
+        throw std::runtime_error("Choose either Randomizer or Time Trial. Both replace the same Story Mode course handler.");
     }
     const fs::path folder = parent / "Snowboard Kids 2";
     if (!fs::create_directory(folder)) {

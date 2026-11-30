@@ -26,7 +26,7 @@ Choose **Create Xbox game** in an Xbox-enabled desktop launcher. On first use, s
 
 Choose the parent folder for the export. Copy the resulting `Snowboard Kids 2` folder, including `default.xbe`, `snowboardkids2.z64` and `nv2a.on`, to your original Xbox. Launch `default.xbe` from the dashboard. A second export to the same destination asks you to choose another folder.
 
-In **Mods**, enable **Quick Start**, **Nepo Kids**, or **Mod Template** (bundled versions 1.0.0) before exporting. Copy the exported `mods.txt` alongside the executable. Omit it for the stock game. The exporter lists unsupported selections, including Time Trial and Randomizer, so you can disable them and retry.
+In **Mods**, enable the bundled packages you want before exporting. Xbox supports Quick Start, Nepo Kids, Mod Template, Randomizer (all 1.0.0), and Time Trial (1.0.6). Choose either Randomizer or Time Trial for Story Mode. Both replace its course selection, and the launcher checks for this conflict. Randomizer uses a separate `randomizer.eep` in the title save directory. To play Time Trial, enter Speed Cross at the Snow Town clock tower. Copy the exported `mods.txt` alongside the executable. Omit it for the stock game.
 
 To build this edition of the desktop launcher, build the XODK target below first, then configure and build the desktop project as usual. CMake detects `build-xbox/xodk-game/xbox/default.xbe` at configuration time. To use an XBE from another build directory, pass `-DSK2_XBOX_XBE="/absolute/path/to/default.xbe"` to the desktop CMake configure command. The launcher embeds only the XBE. Each player supplies their own ROM locally, and players do not need XODK installed.
 
