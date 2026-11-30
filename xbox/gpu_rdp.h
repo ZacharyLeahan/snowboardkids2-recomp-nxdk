@@ -96,9 +96,6 @@ int gpu_start(void) {
     xodk_gl_set_swap_interval(0);
 #else
     if (pbgl_init(1)) return 0;
-    pbgl_set_swap_interval(0);
-    pb_show_front_screen();
-    nv_target();
 #endif
     glViewport(0, 0, 640, 480);
     glMatrixMode(GL_PROJECTION);
@@ -111,7 +108,14 @@ int gpu_start(void) {
     glDepthFunc(GL_LEQUAL);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glAlphaFunc(GL_GREATER, 0);
+#ifndef XODK
+    pbgl_set_swap_interval(0);
+    pb_show_front_screen();
+#endif
     if (!nv_stream_init()) return 0;
+#ifndef XODK
+    nv_target();
+#endif
     nv_active = true;
     return 1;
 }

@@ -2,7 +2,7 @@
 XODK_TITLE := Snowboard Kids 2
 XODK_TITLE_ID := 534B3202
 XODK_BUILD_DIR := build-xbox/xodk-game
-NXDK_DIR ?= ../nxdk
+XODK_SOURCE ?= build-xbox/xodk-source
 GEN := build-xbox/generated
 RDP := build-xbox/rdp
 AUDIO := build-xbox/parallel-n64/mupen64plus-rsp-hle/src
@@ -11,7 +11,7 @@ XODK_SOURCES := xbox/runtime.c xbox/profile.c xbox/graphics.c xbox/audio_task.c 
     $(addprefix $(AUDIO)/,alist_audio.c alist.c audio.c resample_hq.c hle_memory.c)
 XODK_CFLAGS_EXTRA := -std=gnu2x -DNDEBUG -Ixbox -Ixbox/xodk/include -I$(GEN) -I$(RDP) -I$(AUDIO) \
     -Ilib/N64ModernRuntime/librecomp/include -fms-extensions \
-    -idirafter $(NXDK_DIR)/lib/xboxrt/vcruntime -idirafter $(NXDK_DIR)/lib/winapi -idirafter $(NXDK_DIR)/lib
+    -idirafter $(XODK_SOURCE)/src/runtime/win32/include -idirafter $(XODK_SOURCE)/src
 XODK_SDL_OPENGL := no
 include $(XODK_DIR)/xodk.mk
 XODK_LINKFLAGS += -map:$(BUILD)/game.map

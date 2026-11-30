@@ -1,9 +1,14 @@
 """Stage the pinned scalar RDP for a single-core, 64 MiB original Xbox."""
+import argparse
 from pathlib import Path
 import shutil
 import subprocess
 
 from prepare import OUT
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--sdk", choices=("nxdk", "xodk"), default="nxdk")
+args = parser.parse_args()
 
 PIN = "e45e68bcccfd43acf0d4676243712c58b1d4dbe2"
 repo = OUT / "parallel-n64"
@@ -13,10 +18,11 @@ if not repo.exists():
 subprocess.run(["git", "-C", repo, "sparse-checkout", "set", "mupen64plus-video-angrylion",
                 "mupen64plus-rsp-hle"], check=True)
 subprocess.run(["git", "-C", repo, "checkout", "--detach", PIN], check=True)
-pbgl = OUT / "pbgl"
-if not pbgl.exists():
-    subprocess.run(["git", "clone", "--no-checkout", "https://github.com/fgsfdsfgs/pbgl.git", pbgl], check=True)
-subprocess.run(["git", "-C", pbgl, "checkout", "--detach", "017ab17c4530bf3e2ad446a50de9b18ea6011548"], check=True)
+if args.sdk == "nxdk":
+    pbgl = OUT / "pbgl"
+    if not pbgl.exists():
+        subprocess.run(["git", "clone", "--no-checkout", "https://github.com/fgsfdsfgs/pbgl.git", pbgl], check=True)
+    subprocess.run(["git", "-C", pbgl, "checkout", "--detach", "017ab17c4530bf3e2ad446a50de9b18ea6011548"], check=True)
 dest = OUT / "rdp"
 shutil.copytree(repo / "mupen64plus-video-angrylion", dest, dirs_exist_ok=True)
 for file, old, new in [

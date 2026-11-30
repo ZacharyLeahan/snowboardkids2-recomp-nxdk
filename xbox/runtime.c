@@ -11,7 +11,11 @@
 #include <hal/debug.h>
 #endif
 #include <windows.h>
+#ifdef XODK
+#include "runtime/kernel/kernel.h"
+#else
 #include <xboxkrnl/xboxkrnl.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "recomp_overlays.inl"
@@ -222,8 +226,12 @@ HLE(osStartThread) {
     unavailable("unknown OSThread");
 }
 HLE(osSetThreadPri) {
-    if (!ctx->r4 && !ctx->r5)
-        Sleep(INFINITE);
+    if (!ctx->r4 && !ctx->r5) {
+        /* This boot thread drops to idle priority and spins forever on N64. */
+        KEVENT idle;
+        KeInitializeEvent(&idle, SynchronizationEvent, FALSE);
+        KeWaitForSingleObject(&idle, Executive, KernelMode, FALSE, NULL);
+    }
 }
 
 void graphics_init(uint8_t*);
@@ -574,10 +582,10 @@ HLE(__osRestoreInt) {
 static unsigned last_ai_bytes, audio_reserve;
 
 HLE(osAiSetFrequency) {
-    trace("AC97 init\r\n");
+    trace("PCM init\r\n");
     if (!pcm_set_rate(ctx->r4))
         unavailable("initializing AC97 playback");
-    trace("AC97 ready\r\n");
+    trace("PCM ready\r\n");
     last_ai_bytes = 0;
     audio_reserve = (unsigned)ctx->r4 / 60 * 4;
     ctx->r2 = ctx->r4;
