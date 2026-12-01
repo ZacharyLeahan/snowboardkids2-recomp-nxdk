@@ -1,0 +1,15 @@
+[manifest]
+id = "snowboardkids2_drift"
+version = "1.0.0"
+display_name = "Drift Boost"
+short_description = "Carve turns to charge a three-stage mini-turbo."
+description = "Hold L (LB by default) while steering on the ground. Release the bumper to cash in your charge for a short speed boost."
+authors = ["Snowboard Kids 2 mod contributors"]
+game_id = "snowboardkids2"
+minimum_recomp_version = "0.0.2"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "snowboardkids2_drift"
+func_reference_syms_file = "../../snowboardkids2-recomp-syms/dump.toml"
+data_reference_syms_files = ["../../snowboardkids2-recomp-syms/data_dump.toml"]
