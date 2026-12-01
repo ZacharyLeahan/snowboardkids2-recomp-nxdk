@@ -1,6 +1,6 @@
 [manifest]
 id = "snowboardkids2_drift"
-version = "1.1.0"
+version = "1.2.0"
 display_name = "Drift Boost"
 short_description = "Carve turns to charge a three-stage mini-turbo."
 description = "Hold L (LB by default) while steering on the ground. Release the bumper to cash in your charge for a short speed boost."

@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force build | Out-Null
+    & python embed_sounds.py
+    if ($LASTEXITCODE) { throw 'Drift sound embedding failed' }
     $sdk = '../../lib/sk2-decomp'
     & $Clang -target mips -mips2 -mabi=32 -O2 -G0 -mno-abicalls -mno-odd-spreg -mno-check-zero-division -ffreestanding -fno-pic -ffunction-sections -DM2CTX -D_LANGUAGE_C -DF3DEX_GBI_2 "-I$sdk/include" "-I$sdk/lib/ultralib/include" "-I$sdk/lib/ultralib/include/PR" -c drift.c -o build/mod.o
     if ($LASTEXITCODE) { throw 'Drift compilation failed' }

@@ -3,6 +3,7 @@
 #define HOOK(name) __attribute__((retain, section(".recomp_hook." #name)))
 #define AFTER(name) __attribute__((retain, section(".recomp_hook_return." #name)))
 #include "flecks.h"
+#include "drift_audio.h"
 extern GameState *getCurrentAllocation(void);
 
 
@@ -18,6 +19,7 @@ static int chargeTier(void) {
 }
 
 static void resetDrift(void) {
+    stopDriftAudio();
     ticks = direction = burstTicks = burstTier = 0;
 }
 
@@ -61,6 +63,7 @@ HOOK(dispatchDefaultBehaviorPhase) void driveDrift(Player *p) {
         int tier = chargeTier();
         if (tier) {
             for (int i = 0; i < tier + 1; i++) emitFleck(p, 0, 4, 1);
+            boostSequence++;
             burstTier = tier;
             burstTicks = 7 + 4 * tier;
             p->velocity.x += p->velocity.x * (tier + 1) / 20;
@@ -68,6 +71,7 @@ HOOK(dispatchDefaultBehaviorPhase) void driveDrift(Player *p) {
         }
         direction = ticks = 0;
     }
+    scrapeTarget = ticks ? 338 + 32 * chargeTier() : 0;
     if (burstTicks) burstTicks--;
 }
 
