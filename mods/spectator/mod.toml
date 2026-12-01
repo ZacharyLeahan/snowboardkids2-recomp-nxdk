@@ -1,0 +1,15 @@
+[manifest]
+id = "snowboardkids2_spectator"
+version = "1.0.0"
+display_name = "Spectator"
+short_description = "Fly around a paused race."
+description = "Pause a race and choose Spectator. Move with the control stick, look with the C buttons, climb with A, descend with Z, and hold R to boost. Tap L to visit the next racer. Start or B returns to the pause menu."
+authors = ["Snowboard Kids 2 mod contributors"]
+game_id = "snowboardkids2"
+minimum_recomp_version = "0.0.2"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "snowboardkids2_spectator"
+func_reference_syms_file = "../../snowboardkids2-recomp-syms/dump.toml"
+data_reference_syms_files = ["../../snowboardkids2-recomp-syms/data_dump.toml"]

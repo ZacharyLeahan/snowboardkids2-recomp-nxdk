@@ -1,0 +1,141 @@
+/* Snowboard Kids 2 USA guest ABI. The mod runs in the Windows recomp's mod runtime. */
+typedef unsigned char u8;
+typedef signed char s8;
+typedef short s16;
+typedef unsigned short u16;
+typedef int s32;
+typedef struct { s32 x, y, z; } Position;
+typedef struct { s16 axes[3][3]; Position position; } View;
+typedef struct { u8 prefix[0x120]; View view; } Viewport;
+typedef struct { u8 prefix[0x434]; Position position; u8 tail[0xbe8 - 0x440]; } Rider;
+typedef struct {
+    void *shared, *overlay;
+    Viewport *camera;
+    void *root;
+    Rider *riders;
+    u8 beforeCount[0x5e - 0x14], racerCount, inputCount;
+    u8 beforePause[0x76 - 0x60], paused, choice;
+} Race;
+
+#define HOOK(name) __attribute__((retain, section(".recomp_hook." #name)))
+#define AFTER(name) __attribute__((retain, section(".recomp_hook_return." #name)))
+extern Race *getCurrentAllocation(void);
+extern s32 gButtonsPressed[4], gControllerInputs[4];
+extern s8 gAnalogStickX[], gAnalogStickY[];
+extern s32 approximateSin(s16 angle), approximateCos(s16 angle);
+extern s16 atan2Fixed(s32 x, s32 z);
+extern void computeLookAtMatrix(Position *, Position *, View *);
+extern void enqueueTextRender(s16, s16, s16, const char *, int, int);
+extern void playSoundEffect(int);
+
+enum { START = 0x1000, A = 0x8000, B = 0x4000, Z = 0x2000, L = 0x20, R = 0x10 };
+enum { CONTINUE, SPECTATOR, RETRY, EXIT };
+static int selection, flying, rider, yaw, pitch;
+static View original;
+static Position eye;
+static s32 savedInput[4];
+static int intercepted, waitForARelease, ownsPause;
+
+static int limit(int value, int low, int high) {
+    return value < low ? low : value > high ? high : value;
+}
+static void beginFlight(Race *race) {
+    original = race->camera->view;
+    eye = original.position;
+    yaw = atan2Fixed(-original.axes[2][0], -original.axes[2][2]);
+    /* The angle helper returns a wrapped 13-bit turn, including for downward pitch. */
+    pitch = ((atan2Fixed(original.axes[2][1], -original.axes[1][1]) + 4096) & 8191) - 4096;
+    waitForARelease = 1;
+    rider = -1;
+    flying = 1;
+}
+static void fly(Race *race, int edge) {
+    int held = gButtonsPressed[0];
+    int speed = (held & R) ? 320 : 48;
+    int stickX = gAnalogStickX[0], stickY = gAnalogStickY[0];
+    int forward = (stickY > 8 || stickY < -8) ? stickY * speed : 0;
+    int side = (stickX > 8 || stickX < -8) ? stickX * speed : 0;
+    yaw = (yaw + ((held & 2) != 0) * 64 - ((held & 1) != 0) * 64) & 8191;
+    pitch = limit(pitch + ((held & 8) != 0) * 48 - ((held & 4) != 0) * 48, -1920, 1920);
+    int sn = approximateSin(yaw), cs = approximateCos(yaw);
+    int sp = approximateSin(pitch), cp = approximateCos(pitch);
+    /* 16.16 world positions. Keep motion inside representable coordinates. */
+    int dx = (side * cs - forward * sn) / 16;
+    int dz = (-forward * cs - side * sn) / 16;
+    if (!(held & A)) waitForARelease = 0;
+    int dy = (((held & A) != 0 && !waitForARelease) - ((held & Z) != 0)) * speed * 16384;
+    if ((edge & L) && race->racerCount) {
+        rider = (rider + 1) % race->racerCount;
+        eye = race->riders[rider].position;
+        eye.x += sn * 768;
+        eye.z += cs * 768;
+        eye.y += 0x400000;
+        pitch = -760;
+        sp = approximateSin(pitch);
+        cp = approximateCos(pitch);
+    }
+    eye.x = limit(eye.x, -0x7c000000, 0x7c000000) + dx;
+    eye.y = limit(eye.y, -0x7c000000, 0x7c000000) + dy;
+    eye.z = limit(eye.z, -0x7c000000, 0x7c000000) + dz;
+    Position target = {eye.x - sn * cp / 16, eye.y + sp * 512, eye.z - cs * cp / 16};
+    computeLookAtMatrix(&eye, &target, &race->camera->view);
+}
+
+/* Give the race its original input and three original action indices when a
+ * native action is chosen. Other ticks use the regular paused update path. */
+HOOK(handleRaceStateUpdate) void readPauseInput(void) {
+    Race *race = getCurrentAllocation();
+    if (!ownsPause || race->paused != 2) return;
+    int edge = gControllerInputs[0];
+    intercepted = 1;
+    for (int i = 0; i < 4; i++) {
+        savedInput[i] = gControllerInputs[i];
+        gControllerInputs[i] = 0;
+    }
+    race->paused = 1;
+    if (flying) {
+        if (edge & (START | B)) {
+            race->camera->view = original;
+            flying = 0;
+        } else {
+            fly(race, edge);
+        }
+        return;
+    }
+    if (edge & (0x20400 | 0x10800)) {
+        selection = (selection + ((edge & 0x20400) ? 1 : 3)) & 3;
+        playSoundEffect(0x2b);
+    }
+    if (edge & (A | START)) {
+        if (selection == SPECTATOR) beginFlight(race);
+        else {
+            race->choice = selection == CONTINUE ? 0 : selection - 1;
+            gControllerInputs[0] = START;
+        }
+    }
+}
+
+AFTER(handleRaceStateUpdate) void drawPauseMenu(void) {
+    Race *race = getCurrentAllocation();
+    if (intercepted) {
+        for (int i = 0; i < 4; i++) gControllerInputs[i] = savedInput[i];
+        intercepted = 0;
+    } else {
+        selection = CONTINUE;
+    }
+    ownsPause = race->paused == 1;
+    if (!ownsPause) return;
+    /* A nonzero ordinary pause freezes the race. Only value 1 queues the
+     * three-line native menu, which this mod replaces while it owns the pause. */
+    race->paused = 2;
+    if (flying) return;
+    static const char *const labels[] = {"CONTINUE", "SPECTATOR", "RETRY", "QUIT"};
+    for (int i = 0; i < 4; i++) {
+        int y = -23 + i * 12;
+        enqueueTextRender(-32, y, 0, labels[i], 12, 6);
+        if (selection == i) enqueueTextRender(-44, y, 0, ">", 12, 6);
+    }
+}
+HOOK(cleanupGameSession) void endSession(void) {
+    ownsPause = flying = intercepted = selection = 0;
+}
