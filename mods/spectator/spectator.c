@@ -42,6 +42,9 @@ void recomp_get_camera_inputs(float *x, float *y) { (void)x; (void)y; }
 __attribute__((noinline, weak, used, section(".recomp_import..")))
 int spectator_sprint_held(void) { return 0; }
 
+__attribute__((noinline, weak, used, section(".recomp_import..")))
+int spectator_triggers(void) { return 0; }
+
 typedef struct {
     s16 intensity[4];
     unsigned status[4];
@@ -111,8 +114,19 @@ static float lookAxis(float sample) {
 }
 static void fly(Race *race, int edge) {
     int held = gButtonsPressed[0];
+    int controls = spectator_triggers();
+    int lt = controls & 255, rt = (controls >> 8) & 255;
+    /* The default frontend also maps LT to N64 Z. */
+    int descend = (held & 0x0400) || ((held & Z) && !lt);
+    int travel = (rt > 12 ? rt - 12 : 0) - (lt > 12 ? lt - 12 : 0);
     if ((edge & 0x0800) && overviewAvailable) showOverview = !showOverview;
-    if ((edge & L) || (held & Z)) showOverview = 0;
+    if ((edge & L) || descend) showOverview = 0;
+    if (showOverview && travel) {
+        eye = overviewEye;
+        pitch = -1920;
+        aboveOverviewHeight = 1;
+        showOverview = 0;
+    }
     if (showOverview) {
         useCourseOverview(race->camera);
         return;
@@ -121,6 +135,8 @@ static void fly(Race *race, int edge) {
     glideX = travelAxis(gAnalogStickX[0], glideX);
     glideY = travelAxis(gAnalogStickY[0], glideY);
     int forward = (int)(glideY*speed), side = (int)(glideX*speed);
+    /* Share the stick flight speed and cap simultaneous input at full travel. */
+    forward = limit(forward + travel * 80 * speed / 243, -80 * speed, 80 * speed);
     float lookX, lookY;
     recomp_get_camera_inputs(&lookX, &lookY);
     lookX = lookAxis(lookX);
@@ -139,7 +155,7 @@ static void fly(Race *race, int edge) {
     int dx = (side * cs - horizontal * sn) / 16;
     int dz = (-horizontal * cs - side * sn) / 16;
     if (!(held & A)) waitForARelease = 0;
-    int climb = ((held & A) != 0 && !waitForARelease) - ((held & Z) != 0);
+    int climb = ((held & A) != 0 && !waitForARelease) - descend;
     lift = climb ? lift + (climb - lift) * 0.20f : 0.0f;
     int dy = (int)(lift * speed * 16384.0f) + forward * sp / 16;
     if ((edge & L) && race->racerCount) {

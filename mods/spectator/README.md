@@ -1,6 +1,6 @@
 # Spectator for Snowboard Kids 2: Recompiled
 
-In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_spectator.zip`, then enable **Spectator**. Install the ZIP directly so the launcher also installs its Windows stick-click helper.
+In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_spectator.zip`, then enable **Spectator**. Install the ZIP directly so the launcher also installs its Windows controller helper.
 
 During a race, press Start, move down from **Continue** to **Spectator**, and confirm with A or Start. Start or B restores your original camera and takes you back to the pause menu. Choose Continue to resume.
 
@@ -8,11 +8,14 @@ During a race, press Start, move down from **Continue** to **Spectator**, and co
 | --- | --- | --- |
 | Fly forward, back, or sideways | Left stick | W, S, A, D |
 | Pan or tilt | Right stick | Arrow keys |
-| Climb or descend | A or left trigger | Space or Q |
+| Climb or descend | A or D-pad Down | Space or Q |
+| Fly backward or forward along the line of sight | Left trigger or right trigger | � |
 | Sprint | Hold the left stick button (L3) | Hold R |
 | Visit the next rider | Left bumper | E |
 | Toggle the whole-course overview | D-pad Up | I |
 | Return to the pause menu | Menu or X | Enter or Left Shift |
+
+RT moves the camera toward what you are looking at. LT backs it away along the same path. Squeeze lightly for slow travel or hold L3 to sprint. Trigger flight from the overhead view starts at the overview camera position.
 
 Cruising eases up to speed and tops out at 29% of the 1.1.0 cruising speed. Releasing the movement or climb control stops that motion immediately. Small resting offsets on either stick are ignored. Pushing the stick to the edge still cruises. Hold L3 to sprint and release it to slow down. Forward flight follows your viewing angle. The player-one race rumble motor stays quiet during Spectator.
 

@@ -15,3 +15,20 @@ __declspec(dllexport) void spectator_sprint_held(uint8_t *rdram, recomp_context 
     SDL_UnlockJoysticks();
     ctx->r2 = held;
 }
+
+/* Return independent trigger pressures. */
+__declspec(dllexport) void spectator_triggers(uint8_t *rdram, recomp_context *ctx) {
+    (void)rdram;
+    unsigned left = 0, right = 0;
+    SDL_LockJoysticks();
+    for (int i = 0, count = SDL_NumJoysticks(); i < count; i++) {
+        SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
+        if (!pad) continue;
+        int lt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+        int rt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+        if (lt > (int)left) left = lt;
+        if (rt > (int)right) right = rt;
+    }
+    SDL_UnlockJoysticks();
+    ctx->r2 = (left >> 7) | ((right >> 7) << 8);
+}

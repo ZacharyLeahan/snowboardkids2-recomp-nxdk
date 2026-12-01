@@ -1,14 +1,14 @@
 [manifest]
 id = "snowboardkids2_spectator"
-version = "1.2.1"
+version = "1.3.0"
 display_name = "Spectator"
 short_description = "Fly around a paused race."
-description = "Pause a race and choose Spectator. Fly in the viewing direction with the left stick, pan and tilt with the analog right stick, climb with A, descend with Z, and hold the left stick button to sprint. Tap L to visit the next racer. Climb high or tap D-pad Up for a whole-course view. Start or B returns to the pause menu."
+description = "Pause a race and choose Spectator. Fly in the viewing direction with the left stick, pan and tilt with the analog right stick, climb with A, descend with D-pad Down or keyboard Q, fly backward with LT or forward with RT, and hold the left stick button to sprint. Tap L to visit the next racer. Climb high or tap D-pad Up for a whole-course view. Start or B returns to the pause menu."
 authors = ["Snowboard Kids 2 mod contributors"]
 game_id = "snowboardkids2"
 minimum_recomp_version = "0.0.2"
 
-native_libraries = [{name="spectator_controller", funcs=["spectator_sprint_held"]}]
+native_libraries = [{name="spectator_controller", funcs=["spectator_sprint_held", "spectator_triggers"]}]
 
 [inputs]
 elf_path = "build/mod.elf"
