@@ -6,14 +6,21 @@ typedef unsigned short u16;
 typedef int s32;
 typedef struct { s32 x, y, z; } Position;
 typedef struct { s16 axes[3][3]; Position position; } View;
-typedef struct { u8 prefix[0x120]; View view; } Viewport;
+typedef struct { u16 integral[16], fraction[16]; } Matrix;
+typedef struct { u8 prefix[0xd8]; u16 norm; u8 align[6]; Matrix projection; View view; u8 lighting[0x88]; s16 fogStart, fogEnd; } Viewport;
+typedef struct { s16 x, y, z; } Vertex;
+typedef struct { u16 v[3]; u8 flags, surface; } Face;
+typedef struct { short links[4]; u16 lengths[2], first, count, rest[10]; } Sector;
+typedef struct { u16 *data; Vertex *vertices; Face *faces; Sector *sectors; u16 count; } Track;
 typedef struct { u8 prefix[0x434]; Position position; u8 tail[0xbe8 - 0x440]; } Rider;
 typedef struct {
     void *shared, *overlay;
     Viewport *camera;
     void *root;
     Rider *riders;
-    u8 beforeCount[0x5e - 0x14], racerCount, inputCount;
+    u8 beforeTrack[0x30 - 0x14];
+    Track track;
+    u8 beforeCount[0x5e - 0x44], racerCount, inputCount;
     u8 beforePause[0x76 - 0x60], paused, choice;
 } Race;
 
@@ -32,6 +39,9 @@ extern void playSoundEffect(int);
 __attribute__((noinline, weak, used, section(".recomp_import.*")))
 void recomp_get_camera_inputs(float *x, float *y) { (void)x; (void)y; }
 
+__attribute__((noinline, weak, used, section(".recomp_import..")))
+int spectator_sprint_held(void) { return 0; }
+
 typedef struct {
     s16 intensity[4];
     unsigned status[4];
@@ -44,6 +54,11 @@ enum { CONTINUE, SPECTATOR, RETRY, EXIT };
 static int selection, flying, rider, yaw, pitch;
 static View original;
 static Position eye;
+static float glideX, glideY, lift;
+static Matrix originalProjection;
+static u16 originalNorm;
+static s16 originalFogStart, originalFogEnd;
+#include "course_view.h"
 static s32 savedInput[4];
 static int intercepted, waitForARelease, ownsPause;
 
@@ -56,7 +71,17 @@ HOOK(motorProcessState) void silenceSpectatorMotor(MotorState *motor) {
 
 static void beginFlight(Race *race) {
     original = race->camera->view;
+    originalProjection = race->camera->projection;
+    originalNorm = race->camera->norm;
+    originalFogStart=race->camera->fogStart;
+    originalFogEnd=race->camera->fogEnd;
+    race->camera->fogStart=1000;
+    race->camera->fogEnd=1008;
+    prepareCourse(&race->track);
+    extendProjection(race->camera);
+    glideX=glideY=lift=0;
     eye = original.position;
+    constrainEye(&race->track, &eye);
     yaw = atan2Fixed(-original.axes[2][0], -original.axes[2][2]);
     /* The angle helper returns a wrapped 13-bit turn, including for downward pitch. */
     pitch = ((atan2Fixed(original.axes[2][1], -original.axes[1][1]) + 4096) & 8191) - 4096;
@@ -70,10 +95,19 @@ static void beginFlight(Race *race) {
 }
 static void fly(Race *race, int edge) {
     int held = gButtonsPressed[0];
-    int speed = (held & R) ? 768 : 192;
+    if ((edge & 0x0800) && overviewAvailable) showOverview = !showOverview;
+    if ((edge & L) || (held & Z)) showOverview = 0;
+    if (showOverview) {
+        useCourseOverview(race->camera);
+        return;
+    }
+    int speed = spectator_sprint_held() ? 384 : 56;
     int stickX = gAnalogStickX[0], stickY = gAnalogStickY[0];
-    int forward = (stickY > 8 || stickY < -8) ? stickY * speed : 0;
-    int side = (stickX > 8 || stickX < -8) ? stickX * speed : 0;
+    float targetX = (stickX > 8 || stickX < -8) ? stickX : 0;
+    float targetY = (stickY > 8 || stickY < -8) ? stickY : 0;
+    glideX += (targetX-glideX)*(targetX ? 0.20f : 0.45f);
+    glideY += (targetY-glideY)*(targetY ? 0.20f : 0.45f);
+    int forward = (int)(glideY*speed), side = (int)(glideX*speed);
     float lookX, lookY;
     recomp_get_camera_inputs(&lookX, &lookY);
     if (lookX == 0.0f && lookY == 0.0f) {
@@ -81,8 +115,8 @@ static void fly(Race *race, int edge) {
         lookX = ((held & 1) != 0) - ((held & 2) != 0);
         lookY = ((held & 4) != 0) - ((held & 8) != 0);
     }
-    yaw = (yaw - (int)(lookX * 144.0f)) & 8191;
-    pitch = limit(pitch - (int)(lookY * 112.0f), -1920, 1920);
+    yaw = (yaw - (int)(lookX * (80.0f + (lookX<0?-lookX:lookX)*40.0f))) & 8191;
+    pitch = limit(pitch - (int)(lookY * (60.0f + (lookY<0?-lookY:lookY)*36.0f)), -1920, 1920);
     int sn = approximateSin(yaw), cs = approximateCos(yaw);
     int sp = approximateSin(pitch), cp = approximateCos(pitch);
     /* 16.16 world positions. Keep motion inside representable coordinates. */
@@ -90,7 +124,9 @@ static void fly(Race *race, int edge) {
     int dx = (side * cs - horizontal * sn) / 16;
     int dz = (-horizontal * cs - side * sn) / 16;
     if (!(held & A)) waitForARelease = 0;
-    int dy = (((held & A) != 0 && !waitForARelease) - ((held & Z) != 0)) * speed * 16384 + forward * sp / 16;
+    int climb = ((held & A) != 0 && !waitForARelease) - ((held & Z) != 0);
+    lift += (climb-lift)*(climb ? 0.20f : 0.45f);
+    int dy = (int)(lift * speed * 16384.0f) + forward * sp / 16;
     if ((edge & L) && race->racerCount) {
         rider = (rider + 1) % race->racerCount;
         eye = race->riders[rider].position;
@@ -104,6 +140,14 @@ static void fly(Race *race, int edge) {
     eye.x = limit(eye.x, -0x7c000000, 0x7c000000) + dx;
     eye.y = limit(eye.y, -0x7c000000, 0x7c000000) + dy;
     eye.z = limit(eye.z, -0x7c000000, 0x7c000000) + dz;
+    constrainEye(&race->track, &eye);
+    int high = floorValid && eye.y / 65536.0f - floorHeight > 3600.0f;
+    if (high && !aboveOverviewHeight && overviewAvailable && !(edge & L)) {
+        showOverview = aboveOverviewHeight = 1;
+        useCourseOverview(race->camera);
+        return;
+    }
+    aboveOverviewHeight = high;
     Position target = {eye.x - sn * cp / 16, eye.y + sp * 512, eye.z - cs * cp / 16};
     computeLookAtMatrix(&eye, &target, &race->camera->view);
 }
@@ -123,6 +167,10 @@ HOOK(handleRaceStateUpdate) void readPauseInput(void) {
     if (flying) {
         if (edge & (START | B)) {
             race->camera->view = original;
+            race->camera->projection = originalProjection;
+            race->camera->norm = originalNorm;
+            race->camera->fogStart=originalFogStart;
+            race->camera->fogEnd=originalFogEnd;
             flying = 0;
         } else {
             fly(race, edge);

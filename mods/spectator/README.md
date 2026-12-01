@@ -1,20 +1,23 @@
 # Spectator for Snowboard Kids 2: Recompiled
 
-Install `snowboardkids2_spectator.nrm` from the Windows launcher's Mods screen, enable **Spectator**, and start the game. During a race, press Start, move down from **Continue** to **Spectator**, and confirm with A or Start.
+In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_spectator.zip`, then enable **Spectator**. Install the ZIP directly so the launcher also installs its Windows stick-click helper.
 
-The camera starts at your current race view. Fly through scenery to inspect the course, or visit the riders in turn. Start or B restores the original view and returns to the pause menu. Choose Continue to resume racing.
+During a race, press Start, move down from **Continue** to **Spectator**, and confirm with A or Start. Start or B restores your original camera and takes you back to the pause menu. Choose Continue to resume.
 
-| Action | N64 binding | Default Windows keyboard |
+| Action | Default Xbox controller | Default keyboard |
 | --- | --- | --- |
-| Move forward, back, or sideways | Control stick | W, S, A, D |
-| Turn or tilt the camera | C buttons | Arrow keys |
-| Climb or descend | A or Z | Space or Q |
-| Fly faster | Hold R while moving | Hold R |
-| Move the camera behind the next racer | L | E |
-| Return to the pause menu | Start or B | Enter or Left Shift |
+| Fly forward, back, or sideways | Left stick | W, S, A, D |
+| Pan or tilt | Right stick | Arrow keys |
+| Climb or descend | A or left trigger | Space or Q |
+| Sprint | Hold the left stick button (L3) | Hold R |
+| Visit the next rider | Left bumper | E |
+| Toggle the whole-course overview | D-pad Up | I |
+| Return to the pause menu | Menu or X | Enter or Left Shift |
 
-The mod uses the game's player-one input bindings. On an Xbox controller the left stick flies forward, backward and sideways, and the right stick pans and tilts proportionally. Forward flight follows your viewing angle. Normal flight is four times as fast as in 1.0.0. The player-one race rumble motor is silenced during Spectator. Race objects retain the game's usual draw distance.
+Cruising eases up to speed and tops out at 29% of the 1.1.0 cruising speed. Pushing the stick to the edge still cruises. Hold L3 to sprint and release it to slow down. Forward flight follows your viewing angle. The player-one race rumble motor stays quiet during Spectator.
+
+The camera maintains 48 world units of clearance over the road, following the nearest edge when off-course. Climb more than 3,600 units above the track to see the whole course from overhead, or tap D-pad Up at any height. Toggle again to return to your free-flight view, descend to fly lower, or tap the left bumper to visit a racer. Spectator extends the projection to at least 28,000 world units according to the course bounds and clears distance fog. Separately culled scenery and effects can still disappear at a distance.
 
 ## Building on Windows
 
-Run `package.ps1` with a MIPS-capable Clang, the ELF version of LLD, and the game's N64Recomp `RecompModTool` on PATH. Their paths can also be provided with `-Clang`, `-Linker`, and `-ModTool`. The script reads the versioned symbols in the root checkout and writes `build/snowboardkids2_spectator.nrm`.
+Run `package.ps1` with MIPS-capable Clang, ELF LLD, a Windows C compiler with SDL2 development files, and the game's N64Recomp `RecompModTool` on PATH. Use `-Clang`, `-Linker`, `-HostCC`, and `-ModTool` for explicit paths. The script writes `build/snowboardkids2_spectator.zip`.

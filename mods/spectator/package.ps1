@@ -1,4 +1,4 @@
-param([string]$ModTool = 'RecompModTool', [string]$Clang = 'clang', [string]$Linker = 'ld.lld')
+param([string]$ModTool = 'RecompModTool', [string]$Clang = 'clang', [string]$Linker = 'ld.lld', [string]$HostCC = 'gcc')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -14,4 +14,7 @@ try {
         & $ModTool mod.toml build
     } finally { $env:PSModulePath = $modulePath }
     if ($LASTEXITCODE) { throw 'Spectator packaging failed' }
+    & $HostCC -shared -O2 -s -Wall -I../../lib/N64ModernRuntime/N64Recomp/include controller.c -lSDL2 -o build/spectator_controller.dll
+    if ($LASTEXITCODE) { throw 'Windows controller helper build failed' }
+    Compress-Archive -Force -Path build/snowboardkids2_spectator.nrm,build/spectator_controller.dll -DestinationPath build/snowboardkids2_spectator.zip
 } finally { Pop-Location }
