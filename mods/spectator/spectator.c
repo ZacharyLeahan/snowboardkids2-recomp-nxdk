@@ -27,6 +27,17 @@ extern s16 atan2Fixed(s32 x, s32 z);
 extern void computeLookAtMatrix(Position *, Position *, View *);
 extern void enqueueTextRender(s16, s16, s16, const char *, int, int);
 extern void playSoundEffect(int);
+/* Registered by the Windows recomp. The right stick is available before the
+ * frontend reduces its axes to four N64 C-button directions. */
+__attribute__((noinline, weak, used, section(".recomp_import.*")))
+void recomp_get_camera_inputs(float *x, float *y) { (void)x; (void)y; }
+
+typedef struct {
+    s16 intensity[4];
+    unsigned status[4];
+    u8 state[4], reserved[4], duration[4];
+} MotorState;
+extern MotorState gMotorState;
 
 enum { START = 0x1000, A = 0x8000, B = 0x4000, Z = 0x2000, L = 0x20, R = 0x10 };
 enum { CONTINUE, SPECTATOR, RETRY, EXIT };
@@ -39,6 +50,10 @@ static int intercepted, waitForARelease, ownsPause;
 static int limit(int value, int low, int high) {
     return value < low ? low : value > high ? high : value;
 }
+HOOK(motorProcessState) void silenceSpectatorMotor(MotorState *motor) {
+    if (flying) motor->intensity[0] = 0;
+}
+
 static void beginFlight(Race *race) {
     original = race->camera->view;
     eye = original.position;
@@ -48,22 +63,34 @@ static void beginFlight(Race *race) {
     waitForARelease = 1;
     rider = -1;
     flying = 1;
+    /* Queue the normal stop command even if a race effect was already active. */
+    gMotorState.intensity[0] = 0;
+    gMotorState.state[0] = 2;
+    gMotorState.duration[0] = 1;
 }
 static void fly(Race *race, int edge) {
     int held = gButtonsPressed[0];
-    int speed = (held & R) ? 320 : 48;
+    int speed = (held & R) ? 768 : 192;
     int stickX = gAnalogStickX[0], stickY = gAnalogStickY[0];
     int forward = (stickY > 8 || stickY < -8) ? stickY * speed : 0;
     int side = (stickX > 8 || stickX < -8) ? stickX * speed : 0;
-    yaw = (yaw + ((held & 2) != 0) * 64 - ((held & 1) != 0) * 64) & 8191;
-    pitch = limit(pitch + ((held & 8) != 0) * 48 - ((held & 4) != 0) * 48, -1920, 1920);
+    float lookX, lookY;
+    recomp_get_camera_inputs(&lookX, &lookY);
+    if (lookX == 0.0f && lookY == 0.0f) {
+        /* Keyboard arrows and digital C-button bindings. */
+        lookX = ((held & 1) != 0) - ((held & 2) != 0);
+        lookY = ((held & 4) != 0) - ((held & 8) != 0);
+    }
+    yaw = (yaw - (int)(lookX * 144.0f)) & 8191;
+    pitch = limit(pitch - (int)(lookY * 112.0f), -1920, 1920);
     int sn = approximateSin(yaw), cs = approximateCos(yaw);
     int sp = approximateSin(pitch), cp = approximateCos(pitch);
     /* 16.16 world positions. Keep motion inside representable coordinates. */
-    int dx = (side * cs - forward * sn) / 16;
-    int dz = (-forward * cs - side * sn) / 16;
+    int horizontal = forward * cp / 8192;
+    int dx = (side * cs - horizontal * sn) / 16;
+    int dz = (-horizontal * cs - side * sn) / 16;
     if (!(held & A)) waitForARelease = 0;
-    int dy = (((held & A) != 0 && !waitForARelease) - ((held & Z) != 0)) * speed * 16384;
+    int dy = (((held & A) != 0 && !waitForARelease) - ((held & Z) != 0)) * speed * 16384 + forward * sp / 16;
     if ((edge & L) && race->racerCount) {
         rider = (rider + 1) % race->racerCount;
         eye = race->riders[rider].position;

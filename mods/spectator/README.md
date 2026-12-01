@@ -13,7 +13,7 @@ The camera starts at your current race view. Fly through scenery to inspect the 
 | Move the camera behind the next racer | L | E |
 | Return to the pause menu | Start or B | Enter or Left Shift |
 
-The mod uses the game's player-one input bindings. On a normally mapped Xbox controller the left stick moves and the right stick looks. Race objects retain the game's usual draw distance.
+The mod uses the game's player-one input bindings. On an Xbox controller the left stick flies forward, backward and sideways, and the right stick pans and tilts proportionally. Forward flight follows your viewing angle. Normal flight is four times as fast as in 1.0.0. The player-one race rumble motor is silenced during Spectator. Race objects retain the game's usual draw distance.
 
 ## Building on Windows
 

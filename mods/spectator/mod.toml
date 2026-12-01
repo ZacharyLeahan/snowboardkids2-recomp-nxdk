@@ -1,9 +1,9 @@
 [manifest]
 id = "snowboardkids2_spectator"
-version = "1.0.0"
+version = "1.1.0"
 display_name = "Spectator"
 short_description = "Fly around a paused race."
-description = "Pause a race and choose Spectator. Move with the control stick, look with the C buttons, climb with A, descend with Z, and hold R to boost. Tap L to visit the next racer. Start or B returns to the pause menu."
+description = "Pause a race and choose Spectator. Fly in the viewing direction with the left stick, pan and tilt with the analog right stick, climb with A, descend with Z, and hold R to boost. Tap L to visit the next racer. Start or B returns to the pause menu."
 authors = ["Snowboard Kids 2 mod contributors"]
 game_id = "snowboardkids2"
 minimum_recomp_version = "0.0.2"
