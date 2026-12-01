@@ -1,5 +1,7 @@
 # Spectator for Snowboard Kids 2: Recompiled
 
+![Spectator camera flying past the paused racers on Sunny Mountain, pulling back above the trail, then turning uphill to return to the pack.](sunny-mountain.gif)
+
 [Download Spectator for Windows (.zip)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/spectator/snowboardkids2_spectator.zip)
 
 In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_spectator.zip`, then enable **Spectator**. Install the ZIP directly so the launcher also installs its Windows controller helper.
