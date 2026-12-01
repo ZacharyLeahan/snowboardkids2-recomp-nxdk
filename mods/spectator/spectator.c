@@ -93,6 +93,22 @@ static void beginFlight(Race *race) {
     gMotorState.state[0] = 2;
     gMotorState.duration[0] = 1;
 }
+/* Keep the acceleration ramp for deliberate movement. Inside the stick's
+ * resting range, cancel the previous velocity on this very update. */
+static float travelAxis(int sample, float previous) {
+    int magnitude = sample < 0 ? -sample : sample;
+    if (magnitude <= 16) return 0;
+    float target = (magnitude - 16) * (80.0f / 64.0f);
+    if (target > 80.0f) target = 80.0f;
+    if (sample < 0) target = -target;
+    return previous + (target - previous) * 0.20f;
+}
+static float lookAxis(float sample) {
+    const float rest = 0.14f;
+    if (sample > rest) return (sample - rest) / (1.0f - rest);
+    if (sample < -rest) return (sample + rest) / (1.0f - rest);
+    return 0.0f;
+}
 static void fly(Race *race, int edge) {
     int held = gButtonsPressed[0];
     if ((edge & 0x0800) && overviewAvailable) showOverview = !showOverview;
@@ -102,14 +118,13 @@ static void fly(Race *race, int edge) {
         return;
     }
     int speed = spectator_sprint_held() ? 384 : 56;
-    int stickX = gAnalogStickX[0], stickY = gAnalogStickY[0];
-    float targetX = (stickX > 8 || stickX < -8) ? stickX : 0;
-    float targetY = (stickY > 8 || stickY < -8) ? stickY : 0;
-    glideX += (targetX-glideX)*(targetX ? 0.20f : 0.45f);
-    glideY += (targetY-glideY)*(targetY ? 0.20f : 0.45f);
+    glideX = travelAxis(gAnalogStickX[0], glideX);
+    glideY = travelAxis(gAnalogStickY[0], glideY);
     int forward = (int)(glideY*speed), side = (int)(glideX*speed);
     float lookX, lookY;
     recomp_get_camera_inputs(&lookX, &lookY);
+    lookX = lookAxis(lookX);
+    lookY = lookAxis(lookY);
     if (lookX == 0.0f && lookY == 0.0f) {
         /* Keyboard arrows and digital C-button bindings. */
         lookX = ((held & 1) != 0) - ((held & 2) != 0);
@@ -125,7 +140,7 @@ static void fly(Race *race, int edge) {
     int dz = (-horizontal * cs - side * sn) / 16;
     if (!(held & A)) waitForARelease = 0;
     int climb = ((held & A) != 0 && !waitForARelease) - ((held & Z) != 0);
-    lift += (climb-lift)*(climb ? 0.20f : 0.45f);
+    lift = climb ? lift + (climb - lift) * 0.20f : 0.0f;
     int dy = (int)(lift * speed * 16384.0f) + forward * sp / 16;
     if ((edge & L) && race->racerCount) {
         rider = (rider + 1) % race->racerCount;
