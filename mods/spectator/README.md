@@ -1,5 +1,7 @@
 # Spectator for Snowboard Kids 2: Recompiled
 
+[Download Spectator for Windows (.zip)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/spectator/snowboardkids2_spectator.zip)
+
 In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_spectator.zip`, then enable **Spectator**. Install the ZIP directly so the launcher also installs its Windows controller helper.
 
 During a race, press Start, move down from **Continue** to **Spectator**, and confirm with A or Start. Start or B restores your original camera and takes you back to the pause menu. Choose Continue to resume.
@@ -9,7 +11,7 @@ During a race, press Start, move down from **Continue** to **Spectator**, and co
 | Fly forward, back, or sideways | Left stick | W, S, A, D |
 | Pan or tilt | Right stick | Arrow keys |
 | Climb or descend | A or D-pad Down | Space or Q |
-| Fly backward or forward along the line of sight | Left trigger or right trigger | � |
+| Fly backward or forward along the line of sight | Left trigger or right trigger | — |
 | Sprint | Hold the left stick button (L3) | Hold R |
 | Visit the next rider | Left bumper | E |
 | Toggle the whole-course overview | D-pad Up | I |
