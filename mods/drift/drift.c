@@ -2,23 +2,28 @@
 
 #define HOOK(name) __attribute__((retain, section(".recomp_hook." #name)))
 #define AFTER(name) __attribute__((retain, section(".recomp_hook_return." #name)))
-extern void spawnGlintEffect(Player *player);
+#include "flecks.h"
 extern GameState *getCurrentAllocation(void);
-extern void enqueueTextRender(s16 x, s16 y, s16 palette, u8 *text, s32 viewport, s32 layer);
 
-enum { DRIFT_BUTTON = 0x20, FIRST_CHARGE = 8, SECOND_CHARGE = 23, THIRD_CHARGE = 42 };
+
+enum { DRIFT_BUTTON = 0x20, FIRST_CHARGE = 8, SECOND_CHARGE = 23, PERFECT_START = 66, PERFECT_END = 71 };
 static int ticks, direction, burstTicks, burstTier;
 static Player *adjusted;
 static s32 savedGrip;
 
 static int chargeTier(void) {
-    if (ticks >= THIRD_CHARGE) return 3;
+    if (ticks >= PERFECT_START && ticks < PERFECT_END) return 3;
     if (ticks >= SECOND_CHARGE) return 2;
     return ticks >= FIRST_CHARGE;
 }
 
-HOOK(cleanupGameSession) void resetDrift(void) {
+static void resetDrift(void) {
     ticks = direction = burstTicks = burstTier = 0;
+}
+
+HOOK(cleanupGameSession) void endDriftSession(void) {
+    resetDrift();
+    for (int i = 0; i < FLECK_COUNT; i++) flecks[i].life = 0;
 }
 
 static int eligible(Player *p) {
@@ -46,7 +51,7 @@ HOOK(dispatchDefaultBehaviorPhase) void driveDrift(Player *p) {
         if (!steer || direction != steer || burstTicks) ticks = 0;
         direction = steer;
         if (steer && !burstTicks) {
-            if (ticks < THIRD_CHARGE) ticks++;
+            if (ticks < PERFECT_END) ticks++;
             /* Reduce sideways friction while the board carves across its travel direction. */
             p->lateralDeadzone = savedGrip / 3;
             int target = -p->inputStickX * 65;
@@ -55,7 +60,7 @@ HOOK(dispatchDefaultBehaviorPhase) void driveDrift(Player *p) {
     } else {
         int tier = chargeTier();
         if (tier) {
-            spawnGlintEffect(p);
+            for (int i = 0; i < tier + 1; i++) emitFleck(p, 0, 4, 1);
             burstTier = tier;
             burstTicks = 7 + 4 * tier;
             p->velocity.x += p->velocity.x * (tier + 1) / 20;
@@ -75,14 +80,18 @@ AFTER(dispatchDefaultBehaviorPhase) void restoreBoardStats(void) {
 
 AFTER(handleRaceStateUpdate) void drawDrift(void) {
     GameState *race = getCurrentAllocation();
-    if (race->gamePaused || !race->players || race->players[0].flyingAttackState) {
-        resetDrift();
-        return;
+    if (!race->players) return;
+    if (race->gamePaused || race->players[0].flyingAttackState) resetDrift();
+    Player *rider = &race->players[0];
+    if (ticks) {
+        int tier = chargeTier();
+        emitFleck(rider, direction, tier, 0);
+        if (tier && (race->raceFrameCounter & 1)) emitFleck(rider, direction, tier, 0);
+        /* A brightening shower telegraphs the brief green release window. */
+        if (ticks >= PERFECT_START - 12 && ticks < PERFECT_END)
+            emitFleck(rider, direction, ticks < PERFECT_START ? 0 : tier, 0);
+    } else if (burstTicks && burstTicks >= 3 + 4 * burstTier) {
+        emitFleck(rider, 0, 4, 1);
     }
-    if (!ticks && !burstTicks) return;
-    static u8 *const charge[] = {(u8 *)"CARVING", (u8 *)"DRIFT 1", (u8 *)"DRIFT 2", (u8 *)"DRIFT 3"};
-    static u8 *const boost[] = {(u8 *)"", (u8 *)"BOOST 1", (u8 *)"BOOST 2", (u8 *)"BOOST 3"};
-    static const s16 palettes[] = {0, 1, 2, 3};
-    int tier = burstTicks ? burstTier : chargeTier();
-    enqueueTextRender(-28, 70, palettes[tier], burstTicks ? boost[tier] : charge[tier], 12, 6);
+    drawFlecks(race->gamePaused);
 }

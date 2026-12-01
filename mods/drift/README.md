@@ -4,13 +4,17 @@ In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_
 
 Steer into a corner and hold **LB** (keyboard **E** by default). The board slides more freely across the turn. Stay on the ground and keep steering in the same direction to charge the drift. Release LB to spend the charge. Straightening out or reversing the turn while still holding LB drops the old charge.
 
-| Indicator | Time in one turn | Horizontal speed added on release |
-| --- | --- | --- |
-| Red · DRIFT 1 | 8 race updates (about 0.27 s) | 10% |
-| Gold · DRIFT 2 | 23 race updates (about 0.77 s) | 15% |
-| Green · DRIFT 3 | 42 race updates (about 1.4 s) | 20% |
+Watch the sparks coming off the board edge. Releasing LB sends a short puff of fire behind the board and boosts you in the direction you are already sliding.
 
-The boost follows the board's existing direction of travel. A glint and a numbered BOOST indicator mark the release. Drift Boost controls the first local rider and follows the launcher's **N64 L** binding.
+| Sparks | When to release | Speed added |
+| --- | --- | --- |
+| Red | After about a quarter second in the turn | 10% |
+| Gold | After about three quarters of a second | 15% |
+| Green | On the brief green flash after the gold sparks start throwing white flecks | 20% |
+
+Green starts 2.2 seconds into one continuous carve and lasts five race updates (about one sixth of a second). Release early or let the flash pass and you get the current tier. Once the flash passes, the sparks settle back to gold until you start another carve.
+
+Drift Boost controls the first local rider and follows the launcher's **N64 L** binding.
 
 ## Build
 
