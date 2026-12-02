@@ -6,20 +6,20 @@
 
 In the Windows launcher, open **Mods â†’ Install Mods**, select `snowboardkids2_drift.zip`, and enable **Drift Boost**.
 
-Steer into a corner and hold **LB** (keyboard **E** by default). The board slides more freely across the turn. Stay on the ground and keep steering in the same direction to charge the drift. Release LB to spend the charge. Straightening out or reversing the turn while still holding LB drops the old charge.
+Steer left, then press **LB**, or steer right, then press **RB**. On a keyboard use **E** for the left bumper and **R** for the right bumper. Press while the board is moving on the ground. It hops into the slide. Holding a bumper before you turn does not start one.
 
-Listen for the board-edge scrape and watch the sparks as the charge builds. Release LB for a short ignition sound and a puff of fire behind the board. The boost carries you in the direction you are already sliding.
+Hold the matching bumper to keep the board carving. Steer harder into the corner to tighten the line and build charge faster. Relax the stick to widen the line. Switching to the opposite turn cancels the slide. Release the bumper to spend the highest tier you earned.
 
-| Sparks | When to release | Speed added |
+| Sparks | Turbo | Boost duration at 30 updates/s |
 | --- | --- | --- |
-| Red | After about a quarter second in the turn | 10% |
-| Gold | After about three quarters of a second | 15% |
-| Green | On the brief green flash after the gold sparks start throwing white flecks | 20% |
+| Blue | Mini-Turbo | 0.47 seconds |
+| Orange | Super Mini-Turbo | 0.73 seconds |
+| Pink | Ultra Mini-Turbo | 1 second |
 
-Green starts 2.2 seconds into one continuous carve and lasts five race updates (about one sixth of a second). Release early or let the flash pass and you get the current tier. Once the flash passes, the sparks settle back to gold until you start another carve.
+Pink takes about 2.4 seconds of strong inward steering after landing, or about six seconds on a wide line. It stays charged until you release or break the drift. The board-edge scrape and the release puff follow the slide.
 
-Drift Boost controls the first local rider and follows the launcher's **N64 L** binding.
+The hop, spark progression, and release boost are inspired by [Nintendo’s Mario Kart 8 Deluxe guide](https://www.nintendo.com/jp/ichikara/aabpa/index_en.html). The split bumper controls and boost tuning are specific to Snowboard Kids 2.
 
 ## Build
 
-From a Windows checkout with the decompilation submodule initialized, run `package.ps1` with Python 3, a MIPS-capable Clang, ELF LLD, and RecompModTool on PATH. The script accepts `-Clang`, `-Linker`, and `-ModTool` overrides and writes `build/snowboardkids2_drift.zip`.
+From a Windows checkout with the decompilation submodule initialized, run `package.ps1` with Python 3, a MIPS-capable Clang, ELF LLD, a Windows C compiler with SDL2 development files, and RecompModTool on PATH. The script accepts `-Clang`, `-Linker`, `-HostCC`, and `-ModTool` overrides and writes `build/snowboardkids2_drift.zip`.
