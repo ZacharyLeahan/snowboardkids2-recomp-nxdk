@@ -1,6 +1,6 @@
 [manifest]
 id = "snowboardkids2_drift"
-version = "1.3.0"
+version = "1.4.0"
 display_name = "Drift Boost"
 short_description = "Carve turns to charge a three-stage mini-turbo."
 description = "Steer first, then press LB for a left turn or RB for a right turn. Steer inward to build blue, orange, then pink sparks. Release the matching bumper for a Mini-Turbo."
