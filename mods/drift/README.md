@@ -1,5 +1,7 @@
 # Drift Boost for Snowboard Kids 2: Recompiled
 
+**Playtest build (1.4.0).** The drift doesn't feel quite right yet, but it's a start.
+
 ![A rider carves around Sunny Mountain’s lakeside bend, throws sparks, and boosts out of the turn.](sunny-mountain.gif)
 
 [Download Drift Boost for Windows (.zip)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/drift/snowboardkids2_drift.zip) · [Watch the corner with sound (.mp4)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/drift/lakeside-drift.mp4)
@@ -18,7 +20,7 @@ Hold the matching bumper to keep the board carving. Steer harder into the corner
 
 Pink takes about 2.4 seconds of strong inward steering after landing, or about six seconds on a wide line. It stays charged until you release or break the drift. The board-edge scrape and the release puff follow the slide.
 
-The two charge rates and countersteering follow [Pianist15�s guide to soft-drifting](https://www.speedrun.com/mk8dx/guides/bsdh3). The hop, spark progression, and release boost are inspired by [Nintendo’s Mario Kart 8 Deluxe guide](https://www.nintendo.com/jp/ichikara/aabpa/index_en.html). The split bumper controls and boost tuning are specific to Snowboard Kids 2.
+The two charge rates and countersteering follow [Pianist15’s guide to soft-drifting](https://www.speedrun.com/mk8dx/guides/bsdh3). The hop, spark progression, and release boost are inspired by [Nintendo’s Mario Kart 8 Deluxe guide](https://www.nintendo.com/jp/ichikara/aabpa/index_en.html). The split bumper controls and boost tuning are specific to Snowboard Kids 2.
 
 ## Build
 
