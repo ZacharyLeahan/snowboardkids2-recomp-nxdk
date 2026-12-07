@@ -1,4 +1,4 @@
-param([string]$ModTool = 'RecompModTool', [string]$Clang = 'clang', [string]$Linker = 'ld.lld')
+param([string]$ModTool = 'RecompModTool', [string]$Clang = 'clang', [string]$Linker = 'ld.lld', [string]$HostCC = 'gcc')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -16,5 +16,7 @@ try {
         & $ModTool mod.toml build
         if ($LASTEXITCODE) { throw 'Drift mod packaging failed' }
     } finally { $env:PSModulePath = $previous }
-    Compress-Archive -Force build/snowboardkids2_drift.nrm build/snowboardkids2_drift.zip
+    & $HostCC -shared -O2 -s -Wall -I../../lib/N64ModernRuntime/N64Recomp/include controller.c -lSDL2 -o build/drift_controller.dll
+    if ($LASTEXITCODE) { throw 'Windows bumper helper build failed' }
+    Compress-Archive -Force -Path build/snowboardkids2_drift.nrm,build/drift_controller.dll -DestinationPath build/snowboardkids2_drift.zip
 } finally { Pop-Location }

@@ -8,7 +8,7 @@ On Sunny Mountain in xemu with sound on, the nxdk and XODK builds both ran at 30
 
 **Spectator mod for Windows** lets you pause a race and fly around the course. [Download and install Spectator](mods/spectator/README.md).
 
-**Drift Boost mod for Windows** lets you charge a boost while carving a turn. Release LB on the green spark flash for the strongest boost. [Download and install Drift Boost](mods/drift/README.md).
+**Drift Boost mod for Windows** lets you charge a boost while carving a turn. Hold LB on a left turn or RB on a right turn, then release for a boost. The drift feel is still a work in progress. [Download and install Drift Boost](mods/drift/README.md).
 
 [Snowboard Kids 2: Recompiled](https://github.com/cdlewis/snowboardkids2-recomp) is a project that uses [N64: Recompiled](https://github.com/Mr-Wiseguy/N64Recomp) to **statically recompile** Snowboard Kids 2 into a native port with many new features, enhancements, and extensive mod support. This project uses [RT64](https://github.com/rt64/rt64) as the rendering engine to provide some of these enhancements.
 
