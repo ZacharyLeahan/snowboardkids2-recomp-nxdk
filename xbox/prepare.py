@@ -86,6 +86,29 @@ def prepare(rom, recompiler, mod_compiler=None):
     (gen / "missing.c").write_text('#include "funcs.h"\nextern void unavailable(const char*);\n' +
         ''.join(f'void {name}(uint8_t* ram, recomp_context* ctx) {{ unavailable("{name}"); }}\n' for name in missing))
 
+    # Preserve the normal nxdk definitions. XODK calls two routines prepared
+    # from the verified cartridge and carries no static copy of their bodies.
+    local = {"getLevelConfig": "xbox_local_level", "getCutsceneSlot": "xbox_local_slot"}
+    for path in gen.glob("funcs_*.c"):
+        if not local:
+            break
+        source = path.read_text()
+        changed = False
+        for name, native in list(local.items()):
+            signature = f"RECOMP_FUNC void {name}(uint8_t* rdram, recomp_context* ctx) {{"
+            if signature not in source:
+                continue
+            start = source.index(signature) + len(signature)
+            end = source.index("\n;}", start)
+            source = (source[:start] + f"\n#ifdef XODK\n    extern void {native}(uint8_t*, recomp_context*);"
+                      + f"\n    {native}(rdram, ctx);\n#else" + source[start:end] + "\n#endif" + source[end:])
+            del local[name]
+            changed = True
+        if changed:
+            path.write_text(source)
+    if local:
+        raise ValueError(f"Missing locally prepared routines: {list(local)}")
+
     if mod_compiler:
         from prepare_mods import prepare_mods
         prepare_mods(ROOT, gen, mod_compiler.resolve())

@@ -7,7 +7,7 @@ GEN := build-xbox/generated
 RDP := build-xbox/rdp
 AUDIO := build-xbox/parallel-n64/mupen64plus-rsp-hle/src
 XODK_MIXER := build-xbox/xodk-audio/alist.c
-XODK_SOURCES := xbox/runtime.c xbox/profile.c xbox/graphics.c xbox/audio_task.c xbox/xodk/pcm.c xbox/xodk/widescreen.c \
+XODK_SOURCES := xbox/xodk/local_code/cache.c xbox/xodk/local_code/translate.c xbox/runtime.c xbox/profile.c xbox/graphics.c xbox/audio_task.c xbox/xodk/pcm.c xbox/xodk/widescreen.c \
     $(wildcard $(GEN)/funcs_*.c) $(GEN)/missing.c $(wildcard $(GEN)/xbox_mods.c) $(RDP)/n64video.c $(wildcard $(RDP)/rdp_emit*.c) \
     $(XODK_MIXER) $(addprefix $(AUDIO)/,alist_audio.c audio.c resample_hq.c hle_memory.c)
 XODK_CFLAGS_EXTRA := -std=gnu2x -DNDEBUG -Ixbox -Ixbox/xodk/include -I$(GEN) -I$(RDP) -I$(AUDIO) \
@@ -37,4 +37,12 @@ all $(ISO): $(XBOX_DIR)/snowboardkids2.z64 $(XBOX_DIR)/nv2a.on
 # Keep the renderer dependencies usable with Windows-hosted clang as well.
 $(call xodk_objects,$(RDP)/n64video.c): $(wildcard xbox/gpu_*.h xbox/xodk/*.h)
 $(call xodk_objects,$(RDP)/rdp_emit_frontend.c): xbox/xodk/fixed_matrix.h xbox/xodk/clipped_motion.h
-$(call xodk_objects,xbox/runtime.c): $(GEN)/recomp.h $(wildcard $(GEN)/xbox_mods.h)
+$(call xodk_objects,xbox/runtime.c): xbox/spectator_input.h xbox/launcher/session.h xbox/launcher/cartridge.h $(GEN)/recomp.h $(wildcard $(GEN)/xbox_mods.h)
+
+$(call xodk_objects,xbox/graphics.c) $(call xodk_objects,$(RDP)/n64video.c): xbox/launcher/session.h
+
+.PHONY: local-game
+local-game: $(XBOX_DIR)/default.xbe
+	cp "$<" "$(OUTPUT)/game.xbe"
+
+$(call xodk_objects,xbox/xodk/local_code/cache.c): $(GEN)/recomp.h xbox/launcher/cartridge.h xbox/xodk/local_code/translate.h

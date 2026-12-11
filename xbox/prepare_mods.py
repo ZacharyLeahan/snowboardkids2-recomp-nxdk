@@ -1,4 +1,5 @@
 """Link the bundled N64Recomp mods into the Xbox executable."""
+import io
 import json
 import re
 import struct
@@ -10,7 +11,7 @@ from pathlib import Path
 
 
 MODS = ("snowboardkids2_quickstart", "snowboardkids2_nepo_kids", "snowboardkids2_mod_template",
-        "snowboardkids2_randomizer", "snowboardkids2_time_trial")
+        "snowboardkids2_randomizer", "snowboardkids2_time_trial", "snowboardkids2_spectator")
 GAME_RAM = 8 << 20
 
 
@@ -23,13 +24,22 @@ def prepare_mods(root, gen, compiler):
               "recomp_func_t* xbox_mod_function(uint32_t address);",
               "void xbox_randomizer_save(uint8_t* rdram, recomp_context* ctx);"]
     code = ['#include "funcs.h"', '#include "xbox_mods.h"', "#include <stdio.h>", "#include <string.h>"]
+    header.append("#define XBOX_SPECTATOR_MOD 1")
+    header.extend(["void xbox_spectator_look(uint8_t*, recomp_context*);",
+                   "void xbox_spectator_sprint(uint8_t*, recomp_context*);",
+                   "void xbox_spectator_triggers(uint8_t*, recomp_context*);"])
     initializers = []
+    payloads = []
     wrappers = {}
     dispatch = []
     declarations = (gen / "funcs.h").read_text()
     used = 0
     for name in MODS:
-        with zipfile.ZipFile(root / "mods" / (name + ".nrm")) as archive:
+        package = root / "mods" / (name + ".nrm")
+        if name == "snowboardkids2_spectator":
+            with zipfile.ZipFile(root / "mods/spectator" / (name + ".zip")) as bundle:
+                package = io.BytesIO(bundle.read(name + ".nrm"))
+        with zipfile.ZipFile(package) as archive:
             manifest = json.loads(archive.read("mod.json"))
             syms = archive.read("mod_syms.bin")
             image = archive.read("mod_binary.bin")
@@ -57,7 +67,10 @@ def prepare_mods(root, gen, compiler):
         pos += deps * 12
         for start, length, dep in struct.iter_unpack("<3I", syms[pos:pos + imports * 12]):
             symbol = pool[start:start + length]
-            if dependencies[dep] != b"*" or symbol not in (b"recomp_get_target_aspect_ratio", b"recomp_change_save_file"):
+            host = dependencies[dep]
+            services = {b"*": (b"recomp_get_target_aspect_ratio", b"recomp_change_save_file", b"recomp_get_camera_inputs"),
+                        b".": (b"spectator_sprint_held", b"spectator_triggers")}
+            if symbol not in services.get(host, ()):
                 raise ValueError(f"{name}: unsupported import {symbol!r}")
         pos += imports * 12
         with tempfile.TemporaryDirectory(dir=gen) as tmp:
@@ -76,6 +89,10 @@ def prepare_mods(root, gen, compiler):
                 body = re.sub(r"\b" + ref + r"(?=\()", ref + "_recomp", body)
         body = body.replace("recomp_get_target_aspect_ratio(rdram, ctx);", "ctx->f0.fl = ctx->f12.fl;")
         body = body.replace("recomp_change_save_file(rdram, ctx);", "xbox_randomizer_save(rdram, ctx);")
+        for imported, local in [("recomp_get_camera_inputs", "xbox_spectator_look"),
+                                ("spectator_sprint_held", "xbox_spectator_sprint"),
+                                ("spectator_triggers", "xbox_spectator_triggers")]:
+            body = body.replace(imported + "(rdram, ctx);", local + "(rdram, ctx);")
         base = 0x80000000 + GAME_RAM + used
         for index, (offset, _) in enumerate(functions):
             dispatch.append(f"    case 0x{base + offset:08x}u: return {name}_enabled ? {name}_{index} : NULL;")
@@ -88,11 +105,9 @@ def prepare_mods(root, gen, compiler):
         code.append(f"static const unsigned char {name}_image[] = {{" + ",".join(map(str, image)) + "};")
         code.append(f"bool {name}_enabled;")
         header.append(f"extern bool {name}_enabled;")
-        initializers.append(f"""        if (strcmp(line, {name}_key + 7) == 0) {{
-            {name}_enabled = true;
-            for (unsigned i = 0; i < sizeof({name}_image); ++i)
-                rdram[({base & 0x1fffffff}u + i) ^ 3] = {name}_image[i];
-        }}""")
+        payloads.append(f"    for (unsigned i = 0; i < sizeof({name}_image); ++i) "
+                        f"rdram[({base & 0x1fffffff}u + i) ^ 3] = {name}_image[i];")
+        initializers.append(f"        if (strcmp(line, {name}_key + 7) == 0) {name}_enabled = true;")
         if len(syms) - pos != (replacements + hooks) * 16:
             raise ValueError(f"{name}: invalid hook table size")
         for i, (index, section, address, at_return) in enumerate(struct.iter_unpack("<4I", syms[pos:])):
@@ -102,24 +117,23 @@ def prepare_mods(root, gen, compiler):
             function = f"{name}_{index}"
             header.append(f"void {function}(uint8_t*, recomp_context*);")
             original = f"{target}_original(rdram, ctx);"
+            previous = wrappers.get(target, original)
             if i < replacements:
-                previous = wrappers.get(target, original)
                 lines = [f"if ({name}_enabled) {{ {function}(rdram, ctx); return; }}", previous]
             else:
-                if target in wrappers:
-                    raise ValueError(f"{name}: overlapping hook at {target}")
                 # Hooks edit guest memory but the caller's register values survive the callback.
                 hook = (f"if ({name}_enabled) {{\n"
                         "        recomp_context saved = *ctx;\n"
                         "        saved.f_odd = saved.mips3_float_mode ? &saved.f1.u32l : &saved.f0.u32h;\n"
                         f"        {function}(rdram, &saved);\n    }}")
-                lines = [original, hook] if at_return else [hook, original]
+                lines = [previous, hook] if at_return else [hook, previous]
             wrappers[target] = "\n    ".join(lines)
     header.append(f"#define XBOX_MOD_RAM_SIZE {used}")
     code.extend(["recomp_func_t* xbox_mod_function(uint32_t address) {", "    switch (address) {",
                  *dispatch, "    default: return NULL;", "    }", "}"])
-    code.append(r'''void xbox_load_mods(uint8_t* rdram) {
-    FILE* file = fopen("D:\\mods.txt", "rb");
+    code.append("void xbox_load_mods(uint8_t* rdram) {")
+    code.extend(payloads)
+    code.append(r'''    FILE* file = fopen("D:\\mods.txt", "rb");
     if (!file) return;
     char line[128];
     while (fgets(line, sizeof(line), file)) {
