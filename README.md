@@ -1,10 +1,14 @@
+# Snowboard Kids 2: Recompiled
+
+This fork contains port, patch, and mod source code, build tools, desktop launcher artwork, mod audio, and prebuilt mod packages. Bring your own supported USA cartridge dump. The original ROM and the locally generated Xbox gameplay executable and code cache are excluded from the current source tree.
+
+The standalone Xbox launcher builds without a ROM. Playing a race also requires a private gameplay build generated on your computer from your cartridge. Keep that build, the cartridge dump, the local cache, and any desktop-to-Xbox game export private. [Xbox launcher and build instructions](xbox/README.md#rom-free-launcher-and-local-gameplay-build)
+
 **Original Xbox port** · [Build with your own USA ROM and see the controller mapping](xbox/README.md)
 
 In an Xbox-enabled desktop launcher, use **Select ROM** to import your USA ROM. Once it is validated, choose **Export to original Xbox** and pick a destination. Copy the resulting **Snowboard Kids 2** folder to your console and launch `default.xbe`.
 
 On Sunny Mountain in xemu with sound on, the nxdk and XODK builds both ran at 30 FPS before interpolation. The XODK renderer now draws a frame between race updates. It displayed **55.21 FPS** over the opening 20 seconds and **59.72 FPS** over the next minute while gameplay continued at 30 updates per second. [Xbox measurements and hardware results](xbox/README.md#xodk-emulator-comparison)
-
-# Snowboard Kids 2: Recompiled
 
 **Spectator mod for Windows** lets you pause a race and fly around the course. [Download and install Spectator](mods/spectator/README.md).
 
@@ -12,15 +16,11 @@ On Sunny Mountain in xemu with sound on, the nxdk and XODK builds both ran at 30
 
 [Snowboard Kids 2: Recompiled](https://github.com/cdlewis/snowboardkids2-recomp) is a project that uses [N64: Recompiled](https://github.com/Mr-Wiseguy/N64Recomp) to **statically recompile** Snowboard Kids 2 into a native port with many new features, enhancements, and extensive mod support. This project uses [RT64](https://github.com/rt64/rt64) as the rendering engine to provide some of these enhancements.
 
-### [Download the latest release here](https://github.com/cdlewis/snowboardkids2-recomp/releases/latest).
+### [Download the upstream desktop release here](https://github.com/cdlewis/snowboardkids2-recomp/releases/latest).
 
 You can read more about the Snowboard Kids 2 recompilation process [here](https://blog.chrislewis.au/snowboard-kids-2-is-recompiled/).
 
 Join the [Snowboard Kids Community Discord](https://discord.gg/PJzG4F8SpF) to discuss this and other Snowboard Kids games/projects.
-
-[![Discord Invitation](https://discordapp.com/api/guilds/729856662357278750/widget.png?style=banner2 "Snowboard Kids")](https://discord.gg/PJzG4F8SpF)
-
-### **This repository and its releases do not contain game assets. The original game is required to build or run this project.**
 
 ## Table of Contents
 

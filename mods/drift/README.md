@@ -2,9 +2,7 @@
 
 **Playtest build (1.4.0).** The drift doesn't feel quite right yet, but it's a start.
 
-![A rider carves around Sunny Mountain’s lakeside bend, throws sparks, and boosts out of the turn.](sunny-mountain.gif)
-
-[Download Drift Boost for Windows (.zip)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/drift/snowboardkids2_drift.zip) · [Watch the corner with sound (.mp4)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/drift/lakeside-drift.mp4)
+[Download Drift Boost for Windows (.zip)](https://raw.githubusercontent.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/main/mods/drift/snowboardkids2_drift.zip)
 
 In the Windows launcher, open **Mods → Install Mods**, select `snowboardkids2_drift.zip`, and enable **Drift Boost**.
 
