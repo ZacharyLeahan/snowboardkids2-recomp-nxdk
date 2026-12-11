@@ -6,6 +6,7 @@
 #include <string.h>
 #ifdef XODK
 #include "xodk/platform.h"
+#include "launcher/session.h"
 #else
 #include <hal/video.h>
 #include <pbkit/pbkit.h>
@@ -62,10 +63,14 @@ void graphics_init(uint8_t* rdram) {
     cfg.upscale = 1;
     n64video_init(&cfg);
     FILE *marker = fopen("D:\\nv2a.on", "rb");
-    if (!XVideoSetMode(640, 480, marker ? 32 : 15, REFRESH_DEFAULT))
+    bool use_gpu = marker != NULL;
+    if (marker) fclose(marker);
+#ifdef XODK
+    use_gpu |= xbox_from_launcher;
+#endif
+    if (!XVideoSetMode(640, 480, use_gpu ? 32 : 15, REFRESH_DEFAULT))
         unavailable("video mode");
-    if (marker) {
-        fclose(marker);
+    if (use_gpu) {
         InitializeCriticalSection(&gpu_lock);
         gpu_enabled = gpu_start();
         if (!gpu_enabled) unavailable("NV2A initialization");

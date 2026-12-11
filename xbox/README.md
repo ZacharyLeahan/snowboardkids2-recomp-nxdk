@@ -2,6 +2,15 @@
 
 The Xbox executable runs the USA game's MIPS code as statically recompiled Pentium III code. It caches the local ROM in memory when space permits, falls back to disk for cartridge DMA, and runs F3DEX2 and S2DEX display lists using the RDP frontend and an NV2A backend for the main color buffers. The ABI1 command processor mixes game audio. The XODK build streams the game’s stereo PCM at its native sample rate through an Xbox APU voice. The nxdk build feeds the AC97 descriptor ring. The renderer currently targets the game's 320 × 240 framebuffer and doubles it for 640 × 480 output.
 
+## ROM-free launcher and local gameplay build
+
+The distributable launcher builds from the launcher sources and XODK alone. It locates the player's big-endian USA cartridge, verifies its SHA-1 and remembers its path. The private gameplay executable still contains statically translated game code. Players currently need to build that executable on their computer from their own cartridge. The gameplay build translates two routines from the verified ROM on Xbox. It stores them in `E:\UDATA\534B3202\gamecode.bin`, verifies the payload before reuse, and regenerates a damaged cache. The remaining routines come from the private computer-side build. Extending it to the complete game is tracked in [issue #8](https://github.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/issues/8).
+
+1. With the XODK setup described below, run `make -f xbox/launcher/Makefile launcher-zip`. The shareable output is `build-xbox/launcher/sk2-launcher.zip`, containing one file, `default.xbe`. This target can run before ROM preparation.
+2. For private use, follow the XODK build instructions through `xbox/prepare.py`, including `--mod-recompiler`. Run `make -f xbox/xodk/Makefile -j8 local-game`. Put the resulting `build-xbox/xodk-game/game.xbe` beside the extracted launcher on your Xbox. Keep this locally generated binary private.
+3. Open the launcher. Press **A** to search or **X** to browse to your ROM. Press **Start** to verify it and open the game's mod selector. Use the D-pad and **A** to choose mods, then **Start** to play. Each launch checks the ROM again. An unavailable ROM or missing local game binary produces an on-screen message.
+4. Launching through this path selects the NV2A renderer and enables geometry interpolation on the tested Sunny Mountain race. See the motion measurements below for the scope of the 60 Hz comparison.
+
 ## Run
 
 For XODK, mount `build-xbox/xodk-game/Snowboard_Kids_2.iso` in a 64 MiB xemu machine. The game directory is `build-xbox/xodk-game/xbox/` and includes the executable, the user's ROM, and the `nv2a.on` marker. XODK OpenGL handles on-screen geometry, and the scalar RDP handles offscreen targets. Keep the disc and staged game data private.
@@ -26,7 +35,9 @@ Use **Select ROM** to import your USA ROM. Once the launcher validates it, **Sta
 
 Choose the parent folder for the export. Copy the resulting `Snowboard Kids 2` folder, including `default.xbe`, `snowboardkids2.z64` and `nv2a.on`, to your original Xbox. Launch `default.xbe` from the dashboard. A second export to the same destination asks you to choose another folder.
 
-In **Mods**, enable the bundled packages you want before exporting. Xbox supports Quick Start, Nepo Kids, Mod Template, Randomizer (all 1.0.0), and Time Trial (1.0.6). Choose either Randomizer or Time Trial for Story Mode. Both replace its course selection, and the launcher checks for this conflict. Randomizer uses a separate `randomizer.eep` in the title save directory. To play Time Trial, enter Speed Cross at the Snow Town clock tower. Copy the exported `mods.txt` alongside the executable. Omit it for the stock game.
+In **Mods**, enable the bundled packages you want before exporting. Xbox supports Quick Start, Nepo Kids, Mod Template, Randomizer (all 1.0.0), Time Trial (1.0.6), and Spectator (1.3.0) in builds that bundle it. Choose either Randomizer or Time Trial for Story Mode. Both replace its course selection, and the launcher checks for this conflict. Randomizer uses a separate `randomizer.eep` in the title save directory. To play Time Trial, enter Speed Cross at the Snow Town clock tower. Copy the exported `mods.txt` alongside the executable. Omit it for the stock game.
+
+To choose mods on the original Xbox, place an empty `modmenu.on` beside the mod-enabled XODK executable. Each launch starts with the choices in `mods.txt`. Use the D-pad to select a mod, A to toggle it, and Start to play with those choices for this session. For Spectator, pause a race, select **Spectator**, and press A. D-pad Up opens the whole-course view. Start returns to the pause menu.
 
 To build this edition of the desktop launcher, build the XODK target below first, then configure and build the desktop project as usual. CMake detects `build-xbox/xodk-game/xbox/default.xbe` at configuration time. To use an XBE from another build directory, pass `-DSK2_XBOX_XBE="/absolute/path/to/default.xbe"` to the desktop CMake configure command. The launcher embeds only the XBE. Each player supplies their own ROM locally, and players do not need XODK installed.
 

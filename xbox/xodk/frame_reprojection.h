@@ -1,6 +1,7 @@
 /* Keep completed geometry in GPU buffers. Each draw uses the original
  * material and moves its vertices to the sampled time on the NV2A. */
 #include <xodk/graphics/gpu.h>
+#include "launcher/session.h"
 
 enum { race_picture_count = 4, units_per_blank = 256, race_delay = 5 * units_per_blank };
 
@@ -31,8 +32,8 @@ unsigned gpu_pose_epoch(void) {
 
 static void init_reprojection(void) {
     FILE *marker = fopen("D:\\smooth60.on","rb");
-    if (!marker) return;
-    fclose(marker);
+    if (!marker && !xbox_from_launcher) return;
+    if (marker) fclose(marker);
     static const char source[] =
         "!!ARBvp1.0\n"
         "PARAM mvp[4] = { state.matrix.mvp };\n"

@@ -2,6 +2,10 @@
 #include "pcm.h"
 #ifdef XODK
 #include "xodk/platform.h"
+#include "launcher/session.h"
+#include "launcher/cartridge.h"
+bool xbox_from_launcher;
+extern bool prepare_local_code(FILE *rom, void (*log)(const char *));
 #else
 #include <hal/xbox.h>
 #include <nxdk/mount.h>
@@ -27,6 +31,9 @@ enum { GAME_RAM_SIZE = 8 * 1024 * 1024 };
 #include "xbox_mods.h"
 #else
 #define XBOX_MOD_RAM_SIZE 0
+#endif
+#if defined(XODK) && defined(XBOX_SPECTATOR_MOD)
+static void choose_mods(void);
 #endif
 static uint8_t memory[GAME_RAM_SIZE + XBOX_MOD_RAM_SIZE];
 enum { ROM_SIZE = 16 * 1024 * 1024 };
@@ -262,15 +269,40 @@ int main(void) {
     SDL_Init(SDL_INIT_GAMECONTROLLER);
 
     InitializeCriticalSection(&lock);
-    cartridge = fopen("D:\\snowboardkids2.z64", "rb");
-    if (!cartridge)
-        unavailable("opening snowboardkids2.z64");
+    const char *rom_path = "D:\\snowboardkids2.z64";
+#ifdef XODK
+    const uint8_t *launch_bytes = NULL;
+    if (xodk_title_get_launch_data(&launch_bytes) == XODK_TITLE_LAUNCH_KIND_BY_TITLE && launch_bytes) {
+        const Sk2Launch *launch = (const Sk2Launch *)launch_bytes;
+        if (!memcmp(launch->magic, SK2_LAUNCH_MAGIC, sizeof(launch->magic))) {
+            if (!memchr(launch->rom_path, 0, sizeof(launch->rom_path))) unavailable("invalid ROM path");
+            static char selected_rom[sizeof(launch->rom_path)];
+            strcpy(selected_rom, launch->rom_path);
+            char drives[8];
+            xodk_console_mount_hard_disk_drives(drives, sizeof(drives));
+            rom_path = selected_rom;
+            xbox_from_launcher = true;
+        }
+    }
+#endif
+    cartridge = fopen(rom_path, "rb");
+    if (!cartridge) unavailable("opening player ROM");
+#ifdef XODK
+    if (!verify_rom(cartridge)) unavailable("verifying USA cartridge");
+    if (!prepare_local_code(cartridge, trace)) unavailable("preparing local code");
+#endif
     for (unsigned i = 0; i < COUNT(section_table); ++i)
         addresses[i] = section_table[i].ram_addr;
     active[0] = active[1] = true;
     recomp_context boot = { 0 };
     cop0_status_write(&boot, 0);
     profile_init();
+#if XBOX_MOD_RAM_SIZE
+    xbox_load_mods(memory);
+#endif
+#if defined(XODK) && defined(XBOX_SPECTATOR_MOD)
+    choose_mods();
+#endif
     trace("graphics init\r\n");
     graphics_init(memory);
     MM_STATISTICS stats = { .Length = sizeof(stats) };
@@ -283,9 +315,6 @@ int main(void) {
     trace(cached_rom ? "cartridge cached\r\n" : "cartridge streaming\r\n");
     dma(0x1000, 0x80000400, 0x100000);
     trace("game entry\r\n");
-#if XBOX_MOD_RAM_SIZE
-    xbox_load_mods(memory);
-#endif
     recomp_entrypoint(memory, &boot);
     for (;;)
         Sleep(1000);
@@ -504,6 +533,9 @@ static void poll_pads(void) {
     }
 #endif
 }
+#ifdef XBOX_SPECTATOR_MOD
+#include "spectator_input.h"
+#endif
 HLE(osContInit) {
     poll_pads();
     unsigned mask = 0;
