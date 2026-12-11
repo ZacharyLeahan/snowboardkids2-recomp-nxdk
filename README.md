@@ -1,5 +1,9 @@
 # Snowboard Kids 2: Recompiled
 
+**Unofficial fan project.** This is an independent, community-developed port of *Snowboard Kids 2*. The project has no affiliation with Atlus, Racdym, Nintendo, or Microsoft. None of those companies sponsors or endorses it. We use the game and platform names to identify the original title and the systems this port supports. All trademarks belong to their respective owners.
+
+Our goal is to share the tools and modifications we develop. Players supply their own supported cartridge dump and build the Xbox gameplay executable locally. Please keep ROMs, extracted game assets, and locally generated game builds out of issues and pull requests. If you believe a repository file uses material you control without permission, please identify the file in a [project issue](https://github.com/ZacharyLeahan/snowboardkids2-recomp-nxdk/issues).
+
 This fork contains port, patch, and mod source code, build tools, desktop launcher artwork, mod audio, and prebuilt mod packages. Bring your own supported USA cartridge dump. The original ROM and the locally generated Xbox gameplay executable and code cache are excluded from the current source tree.
 
 The standalone Xbox launcher builds without a ROM. Playing a race also requires a private gameplay build generated on your computer from your cartridge. Keep that build, the cartridge dump, the local cache, and any desktop-to-Xbox game export private. [Xbox launcher and build instructions](xbox/README.md#rom-free-launcher-and-local-gameplay-build)
