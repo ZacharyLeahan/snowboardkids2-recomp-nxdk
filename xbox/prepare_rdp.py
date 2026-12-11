@@ -25,7 +25,7 @@ if args.sdk == "nxdk":
     subprocess.run(["git", "-C", pbgl, "checkout", "--detach", "017ab17c4530bf3e2ad446a50de9b18ea6011548"], check=True)
 dest = OUT / "rdp"
 shutil.copytree(repo / "mupen64plus-video-angrylion", dest, dirs_exist_ok=True)
-for file, old, new in [
+patches = [
     ("n64video.c", '#include "n64video/vi.c"', '#include "xbox_vi.h"'),
     ("rdp_emit_turbo3d.c", "#include <encodings/crc32.h>", "#include <zlib.h>\n#define encoding_crc32 crc32"),
     ("parallel_al.h", "64u", "1u"),
@@ -53,6 +53,30 @@ static void xbox_triangle_fifo(GSPState *s, RdpFifo *f, int a, int b, int c, int
     }
     n = try_rsp_tri_write"""),
     ("rdp_emit_frontend.c", "#include \"rdp_emit_frontend.h\"", "#include \"rdp_emit_frontend.h\"\n#include \"gpu_vertices.h\""),
+    ("rdp_emit_f3dex2.c", "    off = f->used;", """#ifdef XODK
+    if (count == 2 && (((uint32_t)words[0] >> 24) & 63) == 0x3f)
+        gpu_viewport_target((words[0] & 1023) + 1, words[1] & 0xffffff);
+#endif
+    off = f->used;"""),
+    ("rdp_emit_frontend.c", "        st_s = read_s16_be(rdram, base + 8);  /* s */", """#ifdef XODK
+        /* Widen the frustum before the RSP clips or rejects geometry. */
+        if (gpu_wide_vertex_target)
+            vt->cx -= vt->cx / 4;
+#endif
+        st_s = read_s16_be(rdram, base + 8);  /* s */"""),
+    ("rdp_emit_frontend.c", "            gsp_fold_st(s, bv);", """#ifdef XODK
+            /* F3DEX2 flat shading takes RGB from the first corner. Alpha
+             * still varies per vertex, including when used for fog. */
+            if (s->viewport.f3d_tri_rev == F3D_TRI_NONE &&
+                (s->geometry_mode & 0x00000004u) && !(s->geometry_mode & 0x00200000u)) {
+                for (unsigned k = 1; k < 3; ++k) {
+                    bv[k].r = bv[0].r;
+                    bv[k].g = bv[0].g;
+                    bv[k].b = bv[0].b;
+                }
+            }
+#endif
+            gsp_fold_st(s, bv);"""),
     ("rdp_emit_frontend.c", "            if (nc > 0)\n                total += nc;", """            if (nc > 0) {
                 gpu_save_triangle(cmd + total, bv);
                 total += nc;
@@ -72,7 +96,36 @@ static void xbox_triangle_fifo(GSPState *s, RdpFifo *f, int a, int b, int c, int
                     gpu_tmem_changed();
                 rdp_cmd(0, cmd_buf);"""),
     ("n64video.c", "#include <memory.h>", "#include <string.h>"),
-]:
+]
+if args.sdk == "xodk":
+    patches.extend([
+        ("rdp_emit_frontend.c", "/* Acclaim custom lighting (Turok 2/3", '#include "xodk/clipped_motion.h"\n\n/* Acclaim custom lighting (Turok 2/3'),
+        ("rdp_emit_frontend.c", "gpu_track_vertex(base, vt->scr_x, vt->scr_y, vt->scr_z, vt->cw);",
+         "if (gpu_pose_epoch()) match_model_vertex(s,base,vt);\n        else gpu_track_vertex(base, vt->scr_x, vt->scr_y, vt->scr_z, vt->cw);"),
+        ("rdp_emit_frontend.c", "off_attr[6] = 0; off_attr[7] = 0;",
+         "off_attr[6] = 32767; off_attr[7] = 0; /* Carry the clip fraction through a free interpolator. */"),
+        ("rdp_emit_frontend.c", "    gsp_vertex_screen(st, out);\n}",
+         "    gsp_vertex_screen(st, out);\n    match_clipped_vertex(st,on_pos,off_pos,out,out_attr[6]);\n}"),
+         ("rdp_emit_frontend.c", "static void mtx_mul(", '#include "xodk/fixed_matrix.h"\n\nstatic void mtx_mul('),
+        ("rdp_emit_frontend.c", "    int32_t r[4][4];\n    int i, j, k;", """    int32_t r[4][4];
+    int i, j, k;
+    if (xbox_affine_product(r, a, b)) {
+        mtx_copy(d, r);
+        return;
+    }"""),
+        ("rdp_emit_frontend.c", """                int32_t ai = a[i][k] >> 16;
+                int32_t af = a[i][k] & 0xffff;
+                int32_t bi = b[k][j] >> 16;
+                int32_t bf = b[k][j] & 0xffff;
+                acc += (int64_t)((uint32_t)((uint32_t)af * (uint32_t)bf) >> 16);
+                acc += (int64_t)ai * bf;
+                acc += (int64_t)af * bi;
+                acc += ((int64_t)ai * bi) << 16;""",
+        """                /* Truncate each fixed-point product before accumulating, as the RSP does. */
+                acc += ((int64_t)a[i][k] * b[k][j]) >> 16;"""),
+    ])
+
+for file, old, new in patches:
     path = dest / file
     src = path.read_text()
     assert old in src, file

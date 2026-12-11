@@ -21,11 +21,17 @@
 #endif
 
 static bool nv_active, nv_drawn, nv_dirty = true;
+#ifdef XODK
+#include "xodk/widescreen.h"
+bool nv_widescreen;
+bool gpu_wide_vertex_target;
+#endif
 static unsigned nv_draw_address;
 static uint32_t nv_hash;
 static unsigned nv_clock;
 static uint8_t nv_pixels[256 * 256 * 4];
 struct nv_texture {
+    bool linear;
     uint32_t hash;
     struct tile tile;
     unsigned use_palette, kind, width, height, used, frame, bytes;
@@ -43,7 +49,7 @@ struct nv_triangle {
     uint32_t header[8];
     struct nv_vertex { float x,y,z,w,s,t;
 #ifdef XODK
-        float mid_dx, mid_dy;
+        float mid_dx, mid_dy, mid_dz, mid_dw;
 #endif
         uint8_t color[4]; } vertex[3];
 };
@@ -53,7 +59,7 @@ static unsigned nv_frames, nv_primitives;
 
 static void nv_convert_vertex(struct nv_vertex *out, const BridgeVertex *v) {
 #ifdef XODK
-    midpoint_offset(v, &out->mid_dx, &out->mid_dy);
+    midpoint_offset(v, &out->mid_dx, &out->mid_dy, &out->mid_dz,&out->mid_dw);
 #endif
     out->x = v->scr_x / 65536.f;
     out->y = v->scr_y / 65536.f;
@@ -98,12 +104,18 @@ static void nv_target(void) {
     pb_end(p);
 }
 #endif
+#ifdef XODK
+static void init_reprojection(void);
+#endif
 int gpu_start(void) {
 #ifdef XODK
     xodk_gl_context_attributes attrs = xodk_gl_default_context_attributes();
     xodk_gl_context *context = xodk_gl_create_context(&attrs, NULL);
     if (!context || !xodk_gl_make_current(context)) return 0;
     xodk_gl_set_swap_interval(0);
+    FILE *wide = fopen("D:\\widescreen.on", "rb");
+    nv_widescreen = wide != NULL;
+    if (wide) fclose(wide);
 #else
     if (pbgl_init(1)) return 0;
 #endif
@@ -118,6 +130,11 @@ int gpu_start(void) {
     glDepthFunc(GL_LEQUAL);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glAlphaFunc(GL_GREATER, 0);
+#ifdef XODK
+    /* Projected shadows use RDP decal mode. Give them a slope-scaled
+     * tolerance against the track at the doubled framebuffer size. */
+    glPolygonOffset(-2.f, -1.f);
+#endif
 #ifndef XODK
     pbgl_set_swap_interval(0);
     pb_show_front_screen();
@@ -125,6 +142,9 @@ int gpu_start(void) {
     if (!nv_stream_init()) return 0;
 #ifndef XODK
     nv_target();
+#endif
+#ifdef XODK
+    init_reprojection();
 #endif
     nv_active = true;
     return 1;
@@ -136,7 +156,8 @@ static void nv_flag(GLenum cap,int enabled);
 void gpu_complete_display_task(unsigned address) {
     if (nv_drawn && nv_draw_address == address) {
         nv_flush();
-        draw_original_after_midpoint();
+        if (race_display.active) publish_race_picture();
+        else draw_original_after_midpoint();
     }
 }
 #endif
@@ -159,11 +180,18 @@ void gpu_present(unsigned address) {
 }
 static void gpu_tmem_changed(void) { nv_dirty = true; }
 
-static bool nv_display(const struct rdp_state *rdp) {
+static bool nv_display_buffer(unsigned width, unsigned address) {
     /* The USA game rotates three contiguous 320x240 render targets. */
-    return rdp->fb_width == 320 && (rdp->fb_address == 0x38f800 ||
-        rdp->fb_address == 0x3b5000 || rdp->fb_address == 0x3da800);
+    return width == 320 && (address == 0x38f800 || address == 0x3b5000 || address == 0x3da800);
 }
+static bool nv_display(const struct rdp_state *rdp) {
+    return nv_display_buffer(rdp->fb_width, rdp->fb_address);
+}
+#ifdef XODK
+void gpu_viewport_target(unsigned width, unsigned address) {
+    gpu_wide_vertex_target = nv_widescreen && nv_display_buffer(width, address);
+}
+#endif
 static unsigned nv_dimension(unsigned extent, int mask, bool clamp) {
     unsigned wanted = clamp ? extent : 1u << mask;
     unsigned n = 1;
@@ -181,7 +209,8 @@ static unsigned nv_source_texel(unsigned v, unsigned limit, unsigned mask, bool 
     }
     return v;
 }
-static struct nv_texture *nv_texture(unsigned tile_id) {
+enum nv_filter { NV_POINT, NV_BILINEAR, NV_CUTOUT };
+static struct nv_texture *nv_texture(unsigned tile_id, enum nv_filter filter_mode) {
     struct rdp_state *rdp = &state[0];
     struct tile *tile = &rdp->tile[tile_id];
     if (nv_dirty) {
@@ -196,7 +225,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         nv_dirty = false;
         profile_texture(begin, 0);
     }
-    unsigned use_palette = rdp->other_modes.en_tlut, kind = rdp->other_modes.tlut_type;
+    unsigned use_palette = rdp->other_modes.en_tlut, kind = rdp->other_modes.tlut_type | ((unsigned)filter_mode << 1);
     struct nv_texture *recent = nv_recent[tile_id];
     if (recent && recent->id && recent->hash == nv_hash && recent->use_palette == use_palette &&
         recent->kind == kind && !__builtin_memcmp(&recent->tile, tile, sizeof(*tile))) {
@@ -233,7 +262,7 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
             }
         }
 #ifdef XODK
-        if (entry->frame == nv_frames) retire_texture(entry->id);
+        if (race_display.active || entry->frame == nv_frames) retire_texture(entry->id);
         else glDeleteTextures(1,&entry->id);
 #else
         /* pbGL already waited for preceding frames when it swapped targets. */
@@ -268,9 +297,24 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
         }
     }
     glGenTextures(1, &entry->id);
+    entry->linear = filter_mode != NV_POINT;
+    if (filter_mode == NV_CUTOUT) {
+        /* Use the authored texel boundaries when the CI4 palette cuts the
+         * lettering out of transparent black. Other sprites retain filtering. */
+        for (unsigned i = 0; i < width * height; ++i) {
+            const uint8_t *p = nv_pixels + 4*i;
+            if (p[3]) continue;
+            if (p[0] || p[1] || p[2]) {
+                entry->linear = true;
+                break;
+            }
+            entry->linear = false;
+        }
+    }
     glBindTexture(GL_TEXTURE_2D, entry->id);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    GLint filter = entry->linear ? GL_LINEAR : GL_NEAREST;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tile->f.clampens ? GL_CLAMP_TO_EDGE : tile->ms ? GL_MIRRORED_REPEAT : GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tile->f.clampent ? GL_CLAMP_TO_EDGE : tile->mt ? GL_MIRRORED_REPEAT : GL_REPEAT);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entry->width, entry->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nv_pixels);
@@ -281,21 +325,74 @@ static struct nv_texture *nv_texture(unsigned tile_id) {
 static void nv_flag(GLenum cap, int enabled) {
     if (enabled) glEnable(cap); else glDisable(cap);
 }
-static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
+#ifdef XODK
+/* The NV2A samples TEXEL0 from the first tile. Copy-cycle sprites bypass
+ * the RDP filter even if the previous drawing mode left its bits set. */
+static bool nv_linear_texel0(void) {
+    const struct other_modes *m = &state[0].other_modes;
+    return m->cycle_type < CYCLE_TYPE_COPY && m->sample_type && m->bi_lerp0;
+}
+/* Both a decal and a texel modulated by opaque white pass TEXEL0 through.
+ * Coverage selects the letter or the existing framebuffer at each texel. */
+static bool nv_cutout_sprite(const struct rdp_state *rdp, unsigned tile) {
+    const struct other_modes *m = &rdp->other_modes;
+    bool decal = rdp->combine.sub_a_rgb1 == 6 && rdp->combine.mul_rgb1 == 1 &&
+                 rdp->combine.sub_a_a1 == 6 && rdp->combine.mul_a1 == 1;
+    bool white_modulation = nv_argb(rdp->prim_color) == 0xffffffffu &&
+                            rdp->combine.sub_a_rgb1 == 1 && rdp->combine.mul_rgb1 == 3 &&
+                            rdp->combine.sub_a_a1 == 1 && rdp->combine.mul_a1 == 3;
+    return m->cycle_type == CYCLE_TYPE_1 && m->en_tlut && !m->tlut_type &&
+           rdp->tile[tile].format == FORMAT_CI && rdp->tile[tile].size == PIXEL_SIZE_4BIT &&
+           m->antialias_en && m->cvg_times_alpha && m->alpha_cvg_select && m->image_read_en &&
+           !m->force_blend && !m->blend_m1a_0 && !m->blend_m1b_0 && m->blend_m2a_0 == 1 && !m->blend_m2b_0 &&
+           rdp->combine.sub_b_rgb1 == 15 && rdp->combine.add_rgb1 == 7 &&
+           rdp->combine.sub_b_a1 == 7 && rdp->combine.add_a1 == 7 &&
+           (decal || white_modulation);
+}
+#endif
+static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth, bool rectangle) {
     struct rdp_state *rdp = &state[0];
+#ifdef XODK
+    static unsigned primitives_since_refresh;
+    if (race_display.active && (++primitives_since_refresh & 15)==0) gpu_refresh_race_picture();
+#endif
     nv_drawn = true;
     nv_draw_address = rdp->fb_address;
-    struct nv_texture *tex = texture ? nv_texture(tile) : NULL;
+    enum nv_filter filter_mode = NV_POINT;
+#ifdef XODK
+    if (texture && nv_linear_texel0())
+        filter_mode = rectangle && nv_cutout_sprite(rdp, tile) ? NV_CUTOUT : NV_BILINEAR;
+#endif
+    struct nv_texture *tex = texture ? nv_texture(tile, filter_mode) : NULL;
     unsigned flags = (depth && rdp->other_modes.z_compare_en) |
         ((depth && rdp->other_modes.z_update_en) << 1) | (rdp->other_modes.force_blend << 2) |
         ((rdp->other_modes.alpha_compare_en || rdp->other_modes.cvg_times_alpha) << 3);
+#ifdef XODK
+    if (tex && tex->linear) flags |= NV_LINEAR_FILTER;
+    if ((flags & 1) && rdp->other_modes.z_mode == ZMODE_DECAL) flags |= NV_DEPTH_DECAL;
+#endif
     uint32_t key[] = {flags,tex ? tex->id : 0,rdp->combine_raw0,rdp->combine_raw1,
         rdp->other_modes.cycle_type,nv_argb(rdp->prim_color),nv_argb(rdp->env_color),
-        ((unsigned)rdp->clip.xh<<16)|rdp->clip.xl,((unsigned)rdp->clip.yh<<16)|rdp->clip.yl};
+        ((unsigned)rdp->clip.xh<<16)|rdp->clip.xl,((unsigned)rdp->clip.yh<<16)|rdp->clip.yl,
+#ifdef XODK
+        /* G_RM_FOG_SHADE_A blends fog RGB with the pixel using shade alpha
+         * in the first blender cycle. Preserve that state for frame replay. */
+        rdp->other_modes.cycle_type == CYCLE_TYPE_2 &&
+         rdp->other_modes.blend_m1a_0 == 3 && rdp->other_modes.blend_m1b_0 == 2 &&
+         rdp->other_modes.blend_m2a_0 == 0 && rdp->other_modes.blend_m2b_0 == 0
+             ? 0xff000000u | nv_argb(rdp->fog_color) : 0
+#endif
+    };
     static uint32_t previous[sizeof(key)/sizeof(*key)];
     if (nv_state_valid && !__builtin_memcmp(previous,key,sizeof(key))) return tex;
     nv_flush();
 #ifdef XODK
+    if (race_display.active) {
+        memcpy(active_key,key,sizeof(active_key));
+        memcpy(previous,key,sizeof(previous));
+        nv_state_valid=true;
+        return tex;
+    }
     if (!nv_state_valid) glEnable(GL_SCISSOR_TEST);
     apply_draw_state(key, nv_state_valid ? previous : NULL);
     memcpy(active_key,key,sizeof(active_key));
@@ -319,7 +416,12 @@ static struct nv_texture *nv_state(unsigned tile, bool texture, bool depth) {
 }
 static float nv_coord(float v, int shift, int base, unsigned dim) {
     float factor = shift <= 10 ? 1.f/(1u << shift) : (float)(1u << (16-shift));
-    return (v * factor - base * .25f) / dim;
+    float texel = v * factor - base * .25f;
+#ifdef XODK
+    /* Integer RDP coordinates address texel centers during filtering. */
+    if (active_key[0] & NV_LINEAR_FILTER) texel += .5f;
+#endif
+    return texel / dim;
 }
 /* The primitive depth register supplies a 15-bit constant in the high word. */
 static float nv_primitive_depth(const struct rdp_state *rdp) {
@@ -337,6 +439,7 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
         glEnable(GL_SCISSOR_TEST);
 #ifdef XODK
         record_depth_clear(x0*2,480-y1*2,(x1-x0)*2,(y1-y0)*2);
+        if (race_display.active) return true;
 #endif
         glScissor(x0*2,480-y1*2,(x1-x0)*2,(y1-y0)*2);
         glDepthMask(GL_TRUE);
@@ -347,13 +450,20 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
     if (!nv_display(rdp)) return false;
     unsigned tile = (cmd[1] >> 24) & 7;
     bool primitive_depth = rdp->other_modes.z_source_sel && rdp->other_modes.cycle_type < CYCLE_TYPE_COPY;
-    struct nv_texture *tex = nv_state(tile, op != 0x36, primitive_depth);
+    struct nv_texture *tex = nv_state(tile, op != 0x36, primitive_depth, true);
     float z = primitive_depth ? nv_primitive_depth(rdp) : 0.f;
     if (tex) nv_rgba(255,255,255,255);
     else if (rdp->other_modes.cycle_type == CYCLE_TYPE_FILL) {
         unsigned c = rdp->fill_color;
         nv_rgba(((c>>11)&31)*255/31,((c>>6)&31)*255/31,((c>>1)&31)*255/31,255);
     } else nv_rgba(rdp->prim_color.r,rdp->prim_color.g,rdp->prim_color.b,rdp->prim_color.a);
+#ifdef XODK
+    /* A full-screen fade must reach both edges. A fade that fills only a
+     * menu panel follows the same horizontal transform as the panel art. */
+    bool viewport_overlay = rdp->clip.xh <= 8*4 && rdp->clip.xl >= 312*4 &&
+                            x0 <= rdp->clip.xh * .25f && y0 <= rdp->clip.yh * .25f &&
+                            x1 >= rdp->clip.xl * .25f && y1 >= rdp->clip.yl * .25f;
+#endif
     nv_begin(GL_QUADS);
     for (unsigned i = 0; i < 4; ++i) {
         float x = i == 1 || i == 2 ? x1 : x0, y = i >= 2 ? y1 : y0;
@@ -365,6 +475,23 @@ static bool gpu_rect(unsigned wid, const uint32_t *cmd, unsigned op) {
             nv_uv(nv_coord(u,tex->tile.shift_s,tex->tile.sl,tex->width),
                          nv_coord(v,tex->tile.shift_t,tex->tile.tl,tex->height));
         }
+#ifdef XODK
+        /* Keep screen-space artwork centered at its authored aspect.
+         * Full-width clears still cover the entire color target. */
+        if (nv_widescreen && !viewport_overlay && (tex || x0 > 8 || x1 < 312)) {
+            unsigned anchor = (cmd[1] >> 27) & 7;
+            /* Windows places the single-player corner HUD eight authored
+             * pixels farther out. Horizontal offsets scale with the art. */
+            x *= .75f;
+            switch (anchor) {
+            case HUD_TOP_LEFT:     x -= 6; y -= 8; break;
+            case HUD_BOTTOM_LEFT:  x -= 6; y += 8; break;
+            case HUD_BOTTOM_RIGHT: x += 86; y += 8; break;
+            case HUD_RIGHT_EDGE:   x += 86; break;
+            default:               x += 40; break;
+            }
+        }
+#endif
         nv_vertex(x,y,z,1);
     }
     return true;
@@ -386,7 +513,24 @@ static void nv_draw_triangle(const struct nv_vertex vertices[3], unsigned op, co
 #ifdef XODK
         nv_mid_xy[nv_count-1][0] += v->mid_dx*q;
         nv_mid_xy[nv_count-1][1] += v->mid_dy*q;
-        if (v->mid_dx || v->mid_dy) ++midpoint_vertices;
+        /* Keep the board and the adjacent snow on the same interpolated
+         * depth plane as their screen positions. */
+        if (v->mid_dz && !rdp->other_modes.z_source_sel) {
+            float mid_z = 1.f - (v->z + v->mid_dz)/511.5f;
+            if (mid_z < -1.f) mid_z = -1.f;
+            if (mid_z > 1.f) mid_z = 1.f;
+            nv_mid_xy[nv_count-1][2] = mid_z*q;
+        }
+        if (race_display.active && v->mid_dw && rdp->other_modes.persp_tex_en) {
+            float old_w=q+2.f*v->mid_dw;
+            float *mid=nv_mid_xy[nv_count-1];
+            mid[0]+=v->mid_dw*(v->x+2.f*v->mid_dx);
+            mid[1]+=v->mid_dw*(v->y+2.f*v->mid_dy);
+            float old_z=2.f*mid[2]/q-z;
+            mid[2]=.5f*(old_z*old_w+z*q);
+            mid[3]+=v->mid_dw;
+        }
+        if (v->mid_dx || v->mid_dy || v->mid_dz) ++midpoint_vertices;
 #endif
     }
 }
@@ -401,7 +545,7 @@ void gpu_direct_triangle(const BridgeVertex *a, const BridgeVertex *b, const Bri
     nv_convert_vertex(&vertices[1], b);
     nv_convert_vertex(&vertices[2], c);
     unsigned op = 8 | (!!shaded << 2) | (!!textured << 1) | !!depth;
-    nv_draw_triangle(vertices, op, nv_state(tile & 7, textured, depth || state[0].other_modes.z_source_sel));
+    nv_draw_triangle(vertices, op, nv_state(tile & 7, textured, depth || state[0].other_modes.z_source_sel, false));
     ++nv_primitives;
 }
 
@@ -411,7 +555,7 @@ static bool gpu_triangle(unsigned wid, const int32_t *cmd, const float attr[8],
     unsigned op = ((uint32_t)cmd[0] >> 24) & 63;
     if (!nv_active || !nv_display(rdp) || op < 8 || op > 15) return false;
     unsigned tile = (cmd[0] >> 16) & 7;
-    struct nv_texture *tex = nv_state(tile, op & 2, (op & 1) || rdp->other_modes.z_source_sel);
+    struct nv_texture *tex = nv_state(tile, op & 2, (op & 1) || rdp->other_modes.z_source_sel, false);
     ++nv_primitives;
     unsigned tag = ((uint32_t)cmd[2] >> 28) | (((uint32_t)cmd[4] >> 28) << 4)
                  | (((uint32_t)cmd[6] >> 28) << 8);

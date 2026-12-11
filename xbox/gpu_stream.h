@@ -12,7 +12,7 @@ static bool nv_state_valid;
 
 #ifdef XODK
 static float nv_mid_xy[NV_STREAM_SIZE][4];
-static void record_draw(unsigned first, unsigned count);
+static void draw_midpoint_batch(unsigned first, unsigned count);
 #endif
 
 static int nv_stream_init(void) {
@@ -40,10 +40,10 @@ static void nv_flush(void) {
     pb_end(p);
 #endif
 #ifdef XODK
-    record_draw(nv_first,nv_count-nv_first);
-    glVertexPointer(4, GL_FLOAT, 0, nv_mid_xy);
+    draw_midpoint_batch(nv_first, nv_count - nv_first);
+#else
+    glDrawArrays(GL_TRIANGLES, nv_first, nv_count - nv_first);
 #endif
-    glDrawArrays(GL_TRIANGLES,nv_first,nv_count-nv_first);
     nv_first = nv_count;
 }
 static void nv_begin(GLenum mode) {

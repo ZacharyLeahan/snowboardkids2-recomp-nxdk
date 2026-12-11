@@ -27,6 +27,29 @@ def prepare(rom, recompiler, mod_compiler=None):
     config = config.replace('"RecompiledFuncs"', '"generated"')
     # On Xbox the mixer runs directly on the game audio thread.
     config = config.replace("ignored = [", 'ignored = [\n    "submitAudioTask",')
+    # The USA renderer queues its HUD sprites before it builds the display
+    # list. Tag the callback entry at allocation and its rectangles at dispatch.
+    hooks = [
+        # Match the native port's two full-screen viewports. Smaller camera
+        # and UI panels must retain their authored clip bounds.
+        ("setModelCameraTransform", 0x8006F9A0,
+         "if (nv_widescreen && xbox_full_view(ctx->r7, ctx->r2, ctx->r3, ctx->r8)) "
+         "{ ctx->r7 = -160; ctx->r2 = -120; ctx->r3 = 160; ctx->r8 = 120; }"),
+        ("updateViewportBounds", 0x8006F858,
+         "if (nv_widescreen && ctx->r12 == (int32_t)0x800A3370u) { ctx->r14 = 320; ctx->r13 = 240; }"),
+        ("pushViewportCallbackBySlot", 0x8006FFEC, "xbox_queue_hud(rdram, ctx->r4, true);"),
+        ("pushViewportCallback", 0x80070064, "xbox_queue_hud(rdram, ctx->r4, false);"),
+        ("pushViewportCallbackById", 0x800700FC, "xbox_queue_hud(rdram, ctx->r4, false);"),
+        ("renderFrame", None, "uint32_t xbox_hud_first = 0;"),
+        ("renderFrame", 0x8006E16C, "xbox_tag_race_source(rdram);"),
+        ("renderFrame", 0x8006E9A8, "if (nv_widescreen) xbox_hud_first = MEM_W(0, 0x800A8A84u);"),
+        ("renderFrame", 0x8006E9B0, "if (nv_widescreen) xbox_anchor_hud(rdram, ctx->r16, xbox_hud_first, MEM_W(0, 0x800A8A84u));"),
+    ]
+    for func, address, code in hooks:
+        config += f'\n[[patches.hook]]\nfunc = "{func}"\n'
+        if address is not None:
+            config += f'before_vram = 0x{address:08X}\n'
+        config += f'text = """\n#ifdef XODK\n{code}\n#endif\n"""\n'
     cfg = OUT / "xbox.toml"
     cfg.write_text(config)
     subprocess.run([recompiler.resolve(), cfg], check=True, cwd=ROOT)
@@ -45,6 +68,7 @@ def prepare(rom, recompiler, mod_compiler=None):
     header = header[:start] + '#else\n#include "multiply.h"\n' + header[end:]
     # COFF weak externals cannot implement ELF-style function interposition.
     header = header.replace("extern inline __attribute__((weak,noinline))", "__attribute__((noinline))")
+    header += '\n#ifdef XODK\n#include "xodk/widescreen.h"\n#endif\n'
     (gen / "recomp.h").write_text(header)
     declared = set(re.findall(r"^void (\w+)\(", (gen / "funcs.h").read_text(), re.M))
     defined = set()

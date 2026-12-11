@@ -1,0 +1,332 @@
+--- a/alist.c
++++ b/alist.c
+@@ -391,6 +391,20 @@
+ /* vt operand: full vector when e < 0, else broadcast of lane e */
+ #define EV_VT(vt, e, i) ((vt)[((e) < 0) ? (i) : (e)])
+ 
++/* Multiply the two signed Q16.16 values formed by the original four
++ * partial products, then retain the same accumulator and saturations. */
++static void ev_advance_gain(ev_vr hi, ev_vr lo, int16_t rate_hi, uint16_t rate_lo)
++{
++    int32_t rate = (int32_t)rate_hi * 65536 + rate_lo;
++    for (unsigned i = 0; i < 8; ++i) {
++        int32_t gain = (int32_t)hi[i] * 65536 + (uint16_t)lo[i];
++        int64_t acc = ((int64_t)gain * rate) >> 16;
++        ev_acc[i] = acc;
++        hi[i] = ev_clamp_am(acc);
++        lo[i] = ev_clamp_al(acc);
++    }
++}
++
+ static void ev_vmudl(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
+ {
+     unsigned i;
+@@ -436,21 +450,20 @@
+     }
+ }
+ 
+-static void ev_vmulf(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
+-{
+-    unsigned i;
+-    for (i = 0; i < 8; ++i) {
+-        ev_acc[i] = ev_s48(2 * (int64_t)vs[i] * EV_VT(vt, e, i) + 0x8000);
+-        vd[i] = ev_clamp_am(ev_acc[i]);
+-    }
+-}
+-
+-static void ev_vmacf(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
+-{
+-    unsigned i;
+-    for (i = 0; i < 8; ++i) {
+-        ev_acc[i] = ev_s48(ev_acc[i] + 2 * (int64_t)vs[i] * EV_VT(vt, e, i));
+-        vd[i] = ev_clamp_am(ev_acc[i]);
++/* Each VMULF/VMACF pair rounds once. Halving the raw accumulator
++ * makes the intermediate fit in signed 32 bits, even at the extrema:
++ * one product always has a factor of 32767. */
++static void ev_mix_channel(ev_vr dry_out, ev_vr wet_out, const ev_vr input,
++                           const ev_vr volume, int16_t dry, int16_t wet)
++{
++    for (unsigned i = 0; i < 8; ++i) {
++        int32_t dry_gain = clamp_s16((volume[i] * dry + 0x4000) >> 15);
++        int32_t wet_gain = clamp_s16((volume[i] * wet + 0x4000) >> 15);
++        int32_t dry_acc = dry_out[i] * 32767 + input[i] * dry_gain + 0x4000;
++        int32_t wet_acc = wet_out[i] * 32767 + input[i] * wet_gain + 0x4000;
++        dry_out[i] = clamp_s16(dry_acc >> 15);
++        wet_out[i] = clamp_s16(wet_acc >> 15);
++        ev_acc[i] = (int64_t)wet_acc * 2;
+     }
+ }
+ 
+@@ -487,63 +500,40 @@
+     memset(ev_co, 0, sizeof(ev_co));
+ }
+
++/* ENVMIXER only reaches these compares with VCO cleared: VSUB follows
++ * every VSUBC, and both compare operations leave VCO clear. */
+ static void ev_vge(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
+ {
+-    unsigned i;
+-    for (i = 0; i < 8; ++i) {
+-        int16_t t = EV_VT(vt, e, i);
+-        uint8_t eq = (vs[i] == t) & !(ev_ne[i] & ev_co[i]);
+-        uint8_t cond = (vs[i] > t) | eq;
+-        vd[i] = cond ? vs[i] : t;
+-        ev_acc[i] = (ev_acc[i] & ~(int64_t)0xFFFF) | (uint16_t)vd[i];
+-        ev_comp[i] = cond;
+-        ev_clip[i] = 0;
+-        ev_ne[i] = ev_co[i] = 0;
+-    }
+-}
+-
++    for (unsigned i = 0; i < 8; ++i) {
++        int16_t value = vs[i], target = EV_VT(vt, e, i);
++        ev_comp[i] = value >= target;
++        vd[i] = value >= target ? value : target;
++        ev_acc[i] = (ev_acc[i] & ~(int64_t)0xffff) | (uint16_t)vd[i];
++    }
++    memset(ev_clip, 0, sizeof(ev_clip));
++}
+ static void ev_vcl(ev_vr vd, const ev_vr vs, const ev_vr vt, int e)
+ {
+-    /* transcribed from cxd4 do_cl */
+-    unsigned i;
+-    for (i = 0; i < 8; ++i) {
+-        uint16_t vb = (uint16_t)vs[i];
+-        uint16_t t16 = (uint16_t)EV_VT(vt, e, i);
+-        uint16_t vc = t16;
+-        uint8_t eq = ev_ne[i] ^ 1;
+-        uint8_t sn = ev_co[i];
+-        int16_t diff;
+-        uint8_t uz, lz, gen, len, le, ge, cmp;
+-
+-        vc = (uint16_t)((vc ^ -(int16_t)sn) + sn); /* conditional negate */
+-        diff = (int16_t)(vb - vc);
+-        uz = (uint8_t)(((int32_t)vb + t16 - 65536) >> 31 & 1);
+-        lz = (diff == 0);
+-        gen = lz | uz;
+-        len = lz & uz;
+-        gen = gen & ev_vce[i];
+-        len = (uint8_t)(len & (ev_vce[i] ^ 1));
+-        len = len | gen;
+-        gen = (vb >= vc);
+-
+-        cmp = eq & sn;
+-        le = cmp ? len : ev_comp[i];
+-
+-        cmp = (uint8_t)(eq & (sn ^ 1));
+-        ge = cmp ? gen : ev_clip[i];
+-
+-        cmp = sn ? le : ge;
+-        vd[i] = cmp ? (int16_t)vc : vs[i];
+-        ev_acc[i] = (ev_acc[i] & ~(int64_t)0xFFFF) | (uint16_t)vd[i];
+-
+-        ev_clip[i] = ge;
+-        ev_comp[i] = le;
+-        ev_ne[i] = ev_co[i] = ev_vce[i] = 0;
+-    }
+-}
+-
++    for (unsigned i = 0; i < 8; ++i) {
++        uint16_t value = (uint16_t)vs[i], target = (uint16_t)EV_VT(vt, e, i);
++        ev_clip[i] = value >= target;
++        vd[i] = (int16_t)(value >= target ? target : value);
++        ev_acc[i] = (ev_acc[i] & ~(int64_t)0xffff) | (uint16_t)vd[i];
++    }
++}
+ static void ev_lqv(struct hle_t* hle, ev_vr vr, uint16_t dmem)
+ {
++    unsigned offset = dmem & 0xfff;
++    if (S16 == 2 && (offset & 3) == 0 && offset <= 0xff0) {
++        for (unsigned j = 0; j < 8; j += 2) {
++            uint32_t pair;
++            void *ram = hle->alist_buffer + offset + 2*j;
++            memcpy(&pair, ram, sizeof(pair));
++            pair = (pair << 16) | (pair >> 16);
++            memcpy(vr + j, &pair, sizeof(pair));
++        }
++        return;
++    }
+     unsigned i;
+     for (i = 0; i < 8; ++i)
+         vr[i] = *alist_s16(hle, (uint16_t)((dmem + 2*i) & 0xffe));
+@@ -551,6 +541,17 @@
+
+ static void ev_sqv(struct hle_t* hle, const ev_vr vr, uint16_t dmem)
+ {
++    unsigned offset = dmem & 0xfff;
++    if (S16 == 2 && (offset & 3) == 0 && offset <= 0xff0) {
++        for (unsigned j = 0; j < 8; j += 2) {
++            uint32_t pair;
++            void *ram = hle->alist_buffer + offset + 2*j;
++            memcpy(&pair, vr + j, sizeof(pair));
++            pair = (pair << 16) | (pair >> 16);
++            memcpy(ram, &pair, sizeof(pair));
++        }
++        return;
++    }
+     unsigned i;
+     for (i = 0; i < 8; ++i)
+         *alist_s16(hle, (uint16_t)((dmem + 2*i) & 0xffe)) = vr[i];
+@@ -581,8 +582,7 @@
+     static const ev_vr v31_ones = { 1, 1, 1, 1, 1, 1, 1, 1 };
+     static const ev_vr v0_zero  = { 0, 0, 0, 0, 0, 0, 0, 0 };
+     ev_vr v20, v21, v18, v19, v24, v22, v23;
+-    ev_vr v17, v29, v27, v28, v26, v16, v15;
+-    ev_vr sev; /* 0x7fff scalar as a register lane, v10[6] */
++    ev_vr v17, v29, v27, v28, v26;
+     int16_t rate_hi_l, rate_hi_r;
+     int32_t remaining;
+     uint16_t p_in = dmemi, p_dl = dmem_dl, p_dr = dmem_dr;
+@@ -590,7 +590,6 @@
+     uint16_t wstep = aux ? 0x10 : 0;
+     unsigned i;
+ 
+-    sev[6] = 32767;
+ 
+     if (init) {
+         /* lqv $v24, 0x10($24): params live in the audio struct as the
+@@ -652,12 +651,7 @@
+         else
+             ev_vge(v20, v20, v24, 0);
+         /* ---- first-block left mix (0x1c48..) ---- */
+-        ev_vmulf(v16, v20, v24, 6);
+-        ev_vmulf(v15, v20, v24, 7);
+-        ev_vmulf(v29, v29, sev, 6);
+-        ev_vmacf(v29, v17, v16, -1);
+-        ev_vmulf(v27, v27, sev, 6);
+-        ev_vmacf(v27, v17, v15, -1);
++        ev_mix_channel(v29, v27, v17, v20, v24[6], v24[7]);
+         ev_sqv(hle, v29, p_dl);
+         if (aux)
+             ev_sqv(hle, v27, p_wl);
+@@ -685,12 +679,7 @@
+         else
+             ev_vge(v18, v18, v24, 3);
+         /* ---- first-block right mix (0x1cb8..) ---- */
+-        ev_vmulf(v16, v18, v24, 6);
+-        ev_vmulf(v15, v18, v24, 7);
+-        ev_vmulf(v28, v28, sev, 6);
+-        ev_vmacf(v28, v17, v16, -1);
+-        ev_vmulf(v26, v26, sev, 6);
+-        ev_vmacf(v26, v17, v15, -1);
++        ev_mix_channel(v28, v26, v17, v18, v24[6], v24[7]);
+         ev_sqv(hle, v28, p_dr);
+         if (aux)
+             ev_sqv(hle, v26, p_wr);
+@@ -703,11 +692,7 @@
+     }
+ 
+     /* ---- 0x1cf0: left advance (entered by both paths) ---- */
+-    ev_vmudl(v23, v21, v24, 2);
+-    ev_vmadm(v23, v20, v24, 2);
+-    ev_vmadn(v23, v21, v24, 1);
+-    ev_vmadh(v20, v20, v24, 1);
+-    ev_vmadn(v21, v31_ones, v0_zero, 0);
++    ev_advance_gain(v20, v21, v24[1], v24[2]);
+ 
+     /* ---- 0x1d04: block loop; the body always runs at least once ---- */
+     for (;;) {
+@@ -716,30 +701,20 @@
+             ev_vcl(v20, v20, v24, 0);
+         else
+             ev_vge(v20, v20, v24, 0);
+-        /* right advance, interleaved with dry/wet-left loads */
+-        ev_vmudl(v23, v19, v24, 5);
+-        ev_vmadm(v23, v18, v24, 5);
+-        ev_vmadn(v23, v19, v24, 4);
++        /* Load dry/wet left before advancing the right volume. */
+         ev_lqv(hle, v29, p_dl);
+-        ev_vmadh(v18, v18, v24, 4);
+         if (aux)
+             ev_lqv(hle, v27, p_wl);
+         else
+             memset(v27, 0, sizeof(v27));
+-        ev_vmadn(v19, v31_ones, v0_zero, 0);
++        ev_advance_gain(v18, v19, v24[4], v24[5]);
+         /* left gains; lhi/llo staged to the state slab every iteration */
+-        ev_vmulf(v16, v20, v24, 6);
+-        ev_vmulf(v15, v20, v24, 7);
+-        /* left mix */
+-        ev_vmulf(v29, v29, sev, 6);
+-        ev_vmacf(v29, v17, v16, -1);
+         ev_lqv(hle, v28, p_dr);
+-        ev_vmulf(v27, v27, sev, 6);
+         if (aux)
+             ev_lqv(hle, v26, p_wr);
+         else
+             memset(v26, 0, sizeof(v26));
+-        ev_vmacf(v27, v17, v15, -1);
++        ev_mix_channel(v29, v27, v17, v20, v24[6], v24[7]);
+         ev_sqv(hle, v29, p_dl); /* bgtz delay slot */
+         /* sqv $v20/$v21: lhi/llo staged into the DMEM slab every block */
+         ev_sqv(hle, v20, ALIST_AUDIO_STATE_SLAB);
+@@ -748,25 +723,16 @@
+             ev_vcl(v18, v18, v24, 3);
+         else
+             ev_vge(v18, v18, v24, 3);
+-        /* next iteration's left advance, interleaved with wet-left store */
+-        ev_vmudl(v23, v21, v24, 2);
++        /* Store wet left before advancing its volume for the next block. */
+         if (aux)
+             ev_sqv(hle, v27, p_wl);
+-        ev_vmadm(v23, v20, v24, 2);
+-        ev_vmadn(v23, v21, v24, 1);
+-        ev_vmadh(v20, v20, v24, 1);
+-        ev_vmadn(v21, v31_ones, v0_zero, 0);
++        ev_advance_gain(v20, v21, v24[1], v24[2]);
+         /* right gains and mix */
+-        ev_vmulf(v16, v18, v24, 6);
+         remaining -= 0x10;
+-        ev_vmulf(v15, v18, v24, 7);
+         p_dl += 0x10;
+-        ev_vmulf(v28, v28, sev, 6);
+         p_wl += wstep;
+-        ev_vmacf(v28, v17, v16, -1);
+         p_in += 0x10;
+-        ev_vmulf(v26, v26, sev, 6);
+-        ev_vmacf(v26, v17, v15, -1);
++        ev_mix_channel(v28, v26, v17, v18, v24[6], v24[7]);
+         ev_sqv(hle, v28, p_dr);
+         p_dr += 0x10;
+         if (remaining <= 0) {
+@@ -1862,6 +1828,7 @@
+     pitch_accu = (uint16_t)*alist_s16(hle, slab + 0x8);
+     ipos = in >> 1;
+
++    const bool enhanced = resample_hq_enabled();
+     while (count != 0) {
+         /* The microcode computes all taps of an eight-lane block before
+          * the SQV that stores it, so an in-place slow-pitch resample must
+@@ -1874,23 +1841,18 @@
+             int16_t hq_out;
+             int32_t q0, q1, q2, q3;
+
+-            if (resample_hq_sample(hle, ipos, pitch, pitch_accu, &hq_out)) {
++            if (enhanced && resample_hq_sample(hle, ipos, pitch, pitch_accu, &hq_out)) {
+                 block[lane] = hq_out;
+             }
+             else {
+-                /* Identical arithmetic to alist_resample: per-tap vmulf
+-                 * with a tree of saturating vadds. */
+-                q0 = (int32_t)(((int64_t)2 * *sample(hle, ipos    ) * lut[0] + 0x8000) >> 16);
+-                q1 = (int32_t)(((int64_t)2 * *sample(hle, ipos + 1) * lut[1] + 0x8000) >> 16);
+-                q2 = (int32_t)(((int64_t)2 * *sample(hle, ipos + 2) * lut[2] + 0x8000) >> 16);
+-                q3 = (int32_t)(((int64_t)2 * *sample(hle, ipos + 3) * lut[3] + 0x8000) >> 16);
+-
+-                q0 = clamp_s16(q0);
+-                q1 = clamp_s16(q1);
+-                q2 = clamp_s16(q2);
+-                q3 = clamp_s16(q3);
+-
+-                block[lane] = clamp_s16(clamp_s16(q0 + q1) + clamp_s16(q2 + q3));
++                /* The sum of absolute coefficients in either tap pair is
++                 * at most 29414 in the pinned table. Full-scale input
++                 * and per-tap rounding fit the two intermediate s16 adds. */
++                q0 = (*sample(hle, ipos    ) * lut[0] + 0x4000) >> 15;
++                q1 = (*sample(hle, ipos + 1) * lut[1] + 0x4000) >> 15;
++                q2 = (*sample(hle, ipos + 2) * lut[2] + 0x4000) >> 15;
++                q3 = (*sample(hle, ipos + 3) * lut[3] + 0x4000) >> 15;
++                block[lane] = clamp_s16(q0 + q1 + q2 + q3);
+             }
+
+             pitch_accu += pitch;

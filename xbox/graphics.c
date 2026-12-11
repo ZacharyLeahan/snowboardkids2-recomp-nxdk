@@ -72,6 +72,19 @@ void graphics_init(uint8_t* rdram) {
     }
     rdp_emit_set_backend(&backend);
 }
+#ifdef XODK
+static unsigned buffer_tick[3], current_pose_tick;
+void xbox_tag_race_source(uint8_t *rdram) {
+    /* USA renderFrame builds against one of three display buffers. */
+    unsigned index;
+    uint16_t tick;
+    memcpy(&index,rdram+0x9afcc,sizeof(index));
+    memcpy(&tick,rdram+(0x9ade0^2),sizeof(tick));
+    if (index<3) buffer_tick[index]=tick;
+}
+unsigned graphics_pose_tick(void) { return current_pose_tick; }
+#endif
+
 void graphics_task(uint32_t* task, unsigned available) {
     if (gpu_enabled) EnterCriticalSection(&gpu_lock);
     memcpy(&dmem[0xfc0 / 4], task, 64);
@@ -82,14 +95,47 @@ void graphics_task(uint32_t* task, unsigned available) {
      * GraphicsTask extends OSTask with the framebuffer at 0x48 and flags at 0x4e. */
     if (gpu_enabled && available >= 0x50 && (task[0x4c / 4] & 1)) {
         extern void gpu_complete_display_task(unsigned address);
-        gpu_complete_display_task(task[0x48 / 4] & 0x1fffffff);
+        unsigned address=task[0x48 / 4] & 0x1fffffff;
+        unsigned index=(address-0x38f800u)/(320*240*2);
+        if (index<3 && address==0x38f800u+index*(320*240*2))
+            current_pose_tick=buffer_tick[index];
+        gpu_complete_display_task(address);
     }
 #endif
     if (gpu_enabled) LeaveCriticalSection(&gpu_lock);
 }
+#ifdef XODK
+/* USA race task list in word-swapped guest RAM. Only enable the presenter for
+ * the active single-player four-racer course; loaders, menus and results use
+ * their original presentation path. */
+bool graphics_in_player_race(void) {
+    unsigned node;
+    memcpy(&node,ram+0xa3274,sizeof(node));
+    for (unsigned i=0; i<16 && node>=0x80000000u && node<=0x807fffd0u && !(node&3); ++i) {
+        const uint8_t *task=ram+(node-0x80000000u);
+        unsigned handler, data;
+        memcpy(&handler,task+0x10,sizeof(handler));
+        memcpy(&data,task+0x28,sizeof(data));
+        if (handler==0x8003f368u && data>=0x80000000u && data<=0x807fff78u && !(data&3)) {
+            const uint8_t *race=ram+(data-0x80000000u);
+            return !race[0x5c^3] && race[0x5f^3]==1 && race[0x5e^3]==4 &&
+                   !race[0x79^3] && !race[0x76^3];
+        }
+        memcpy(&node,task+4,sizeof(node));
+    }
+    return false;
+}
+#endif
 void graphics_wait_vblank(void) {
     if (gpu_enabled) pb_wait_for_vbl();
     else XVideoWaitForVBlank();
+#ifdef XODK
+    if (gpu_enabled && TryEnterCriticalSection(&gpu_lock)) {
+        extern void gpu_refresh_race_picture(void);
+        gpu_refresh_race_picture();
+        LeaveCriticalSection(&gpu_lock);
+    }
+#endif
 }
 void graphics_present(unsigned address) {
     address &= 0x1fffffff;

@@ -6,15 +6,25 @@ XODK_SOURCE ?= build-xbox/xodk-source
 GEN := build-xbox/generated
 RDP := build-xbox/rdp
 AUDIO := build-xbox/parallel-n64/mupen64plus-rsp-hle/src
-XODK_SOURCES := xbox/runtime.c xbox/profile.c xbox/graphics.c xbox/audio_task.c xbox/xodk/pcm.c \
+XODK_MIXER := build-xbox/xodk-audio/alist.c
+XODK_SOURCES := xbox/runtime.c xbox/profile.c xbox/graphics.c xbox/audio_task.c xbox/xodk/pcm.c xbox/xodk/widescreen.c \
     $(wildcard $(GEN)/funcs_*.c) $(GEN)/missing.c $(wildcard $(GEN)/xbox_mods.c) $(RDP)/n64video.c $(wildcard $(RDP)/rdp_emit*.c) \
-    $(addprefix $(AUDIO)/,alist_audio.c alist.c audio.c resample_hq.c hle_memory.c)
+    $(XODK_MIXER) $(addprefix $(AUDIO)/,alist_audio.c audio.c resample_hq.c hle_memory.c)
 XODK_CFLAGS_EXTRA := -std=gnu2x -DNDEBUG -Ixbox -Ixbox/xodk/include -I$(GEN) -I$(RDP) -I$(AUDIO) \
     -Ilib/N64ModernRuntime/librecomp/include -fms-extensions \
     -idirafter $(XODK_SOURCE)/src/runtime/win32/include -idirafter $(XODK_SOURCE)/src
 XODK_SDL_OPENGL := no
 include $(XODK_DIR)/xodk.mk
 XODK_LINKFLAGS += -map:$(BUILD)/game.map
+# Patch a build-local copy of the pinned mixer. Publish the source only once
+# git has successfully applied the patch, including on incremental builds.
+$(abspath $(XODK_MIXER)): $(AUDIO)/alist.c xbox/xodk/patches/audio1-gain.patch
+	@mkdir -p "$(@D)"
+	@set -e; stage=$$(mktemp -d build-xbox/mixer.XXXXXX); \
+	    trap 'rm -f "$$stage/alist.c"; rmdir "$$stage"' EXIT; \
+	    cp "$<" "$$stage/alist.c"; \
+	    git apply --no-index --directory="$$stage" xbox/xodk/patches/audio1-gain.patch; \
+	    mv "$$stage/alist.c" "$@"
 $(XBOX_DIR)/snowboardkids2.z64: build-xbox/bin/snowboardkids2.z64
 	@mkdir -p $(@D)
 	cp $< $@
@@ -26,4 +36,5 @@ all $(ISO): $(XBOX_DIR)/snowboardkids2.z64 $(XBOX_DIR)/nv2a.on
 
 # Keep the renderer dependencies usable with Windows-hosted clang as well.
 $(call xodk_objects,$(RDP)/n64video.c): $(wildcard xbox/gpu_*.h xbox/xodk/*.h)
+$(call xodk_objects,$(RDP)/rdp_emit_frontend.c): xbox/xodk/fixed_matrix.h xbox/xodk/clipped_motion.h
 $(call xodk_objects,xbox/runtime.c): $(GEN)/recomp.h $(wildcard $(GEN)/xbox_mods.h)

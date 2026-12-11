@@ -7,7 +7,7 @@ struct motion_history {
     struct projected_vertex pos;
     bool ambiguous;
 };
-struct motion_offset { struct projected_vertex pos; int dx, dy; unsigned epoch; };
+struct motion_offset { struct projected_vertex pos; int dx, dy; float dz, dw; unsigned epoch; };
 static struct motion_history history[2][MOTION_SLOTS];
 static struct motion_offset offsets[MOTION_SLOTS];
 static unsigned motion_epoch = 1, midpoint_vertices;
@@ -35,14 +35,28 @@ void gpu_track_vertex(unsigned address, int x, int y, int z, int w) {
     if (llabs(dx) > (24<<16) || llabs(dy) > (24<<16) ||
         llabs((int64_t)last->pos.w-w) > w/3) return;
     offset->dx = dx; offset->dy = dy;
+    offset->dz = ((int64_t)last->pos.z - z) / 131072.f;
 }
 
-static void midpoint_offset(const BridgeVertex *v, float *dx, float *dy) {
+static void midpoint_offset(const BridgeVertex *v, float *dx, float *dy, float *dz, float *dw) {
     struct projected_vertex pos = {v->scr_x,v->scr_y,v->scr_z,v->cw};
     const struct motion_offset *offset = &offsets[screen_slot(pos)];
-    *dx = *dy = 0;
+    *dx = *dy = *dz = *dw = 0;
     if (offset->epoch == motion_epoch && !memcmp(&pos,&offset->pos,sizeof(pos))) {
         *dx = offset->dx / 131072.f;
         *dy = offset->dy / 131072.f;
+        *dz = offset->dz;
+        *dw = offset->dw;
     }
+}
+
+void gpu_set_pose(int x,int y,int z,int w,int old_x,int old_y,int old_z,int old_w) {
+    int64_t dx=(int64_t)old_x-x, dy=(int64_t)old_y-y;
+    if (llabs(dx)>(128<<16) || llabs(dy)>(128<<16) ||
+        old_w<w/3 || old_w>(int64_t)w*3) return;
+    struct projected_vertex pos={x,y,z,w};
+    offsets[screen_slot(pos)]=(struct motion_offset){
+        .pos=pos,.dx=(int)dx,.dy=(int)dy,.dz=((int64_t)old_z-z)/131072.f,
+        .dw=((int64_t)old_w-w)/131072.f,.epoch=motion_epoch
+    };
 }
